@@ -61,67 +61,44 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 ## 底层架构
 
 ```mermaid
-flowchart LR
-    CC[Claude Code<br/>终端 · 桌面端 · IDE]
-    MOD[usage-probe 模组<br/>单轮与会话用量]
-    R[本地路由器<br/>127.0.0.1:17861<br/>Messages API · 健康 · 版本 · 指标]
-    CFG[(config.json)]
-    DE{分类器 + 决策引擎}
-    K[Kimi 供应商]
-    DS[DeepSeek 供应商]
-    CL[DeepSeek<br/>语义分流]
-    MOON[api.moonshot.cn]
-    DEEP[api.deepseek.com]
-    LOG[(router.log)]
-    TEL[(遥测 JSONL<br/>可选)]
-    VC[(version-cache.json)]
-    ASTATE[(auto-update-state.json)]
-    SL[status-line.mjs<br/>按终端过滤的活动条]
-    VREF[version-status.mjs 刷新<br/>节流子进程]
-    VCHK[版本检查器]
-    AU[auto-update.mjs]
-    UP[router-update.mjs]
-    GH[(GitHub)]
+flowchart TB
+    CC["Claude Code<br/>终端 · 桌面端 · IDE"]
 
-    CC -->|Anthropic Messages API| R
-    MOD -.->|渲染用量脚注| CC
-    CFG -->|加载 · SIGHUP 热加载| R
-    R --> DE
-    DE -->|默认| DS
-    DE -->|证据 · 进展| K
-    DE -->|恢复探针| DS
-    DE -->|语义分流| CL
-    CL --> DE
-    K --> MOON
-    DS --> DEEP
-    CL --> DEEP
-    MOON -->|SSE / JSON| R
-    DEEP -->|SSE / JSON| R
-    R -->|SSE / JSON| CC
-    R -->|route_decision · started · request_complete · 探针结果| LOG
-    R -.->|可选 JSONL 持久化| TEL
-    LOG --> SL
-    CFG --> SL
-    VC --> SL
-    ASTATE --> SL
-    CC -->|stdin 中的 session_id| SL
-    SL -->|原生状态栏| CC
-    SL -.->|缓存过期 · 分离进程| VREF
-    VREF -->|单次 GitHub 查询| GH
-    VREF --> VC
-    R -->|启动时 · /version · 每 30 分钟| VCHK
-    VCHK -->|releases · package.json · tags| GH
-    VCHK --> VC
-    R -->|周期触发| AU
-    CFG --> AU
-    VC --> AU
-    AU -->|分离进程| UP
-    AU --> ASTATE
-    UP -->|拉取 main| GH
-    UP -->|测试 · 备份 · 部署 · 重启| R
+    subgraph R["本地路由器 · 127.0.0.1:17861"]
+        PROXY["代理<br/>鉴权 · 改写 · 流式"]
+        CLS["分类器<br/>显式 · 文本 · 进展"]
+        DEC["决策引擎<br/>粘性驻留<br/>恢复探针"]
+        PROXY --> CLS --> DEC
+    end
+
+    DS["DeepSeek<br/>api.deepseek.com<br/>默认"]
+    KM["Kimi<br/>api.moonshot.cn<br/>升级路由"]
+    TR["语义分流<br/>DeepSeek · 低开销"]
+    CFG[("config.json")]
+
+    CC <-->|"Anthropic Messages API · SSE"| PROXY
+    DEC -->|"默认 · 已恢复"| DS
+    DEC -->|"困难 · 卡住 · 强制"| KM
+    DEC -.->|"未分类任务"| TR
+    TR -.->|"供应商 · 置信度"| DEC
+    CFG -.->|"路由 · 密钥"| R
+
+    classDef client fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b
+    classDef core fill:#ffffff,stroke:#94a3b8,color:#0f172a
+    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
+    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
+    classDef triage fill:#f8fafc,stroke:#60a5fa,color:#1e3a8a
+    classDef config fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class CC client
+    class PROXY,CLS,DEC core
+    class DS deepseek
+    class KM kimi
+    class TR triage
+    class CFG config
+    style R fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px,color:#0f172a
 ```
 
-左侧是请求路径。状态栏和自动更新是旁路：状态栏渲染只读本地文件，缓存过期刷新和每次安装都以分离子进程运行，因此都不会阻塞请求。健康检查、版本、指标和路由控制端点由同一个路由器进程提供，不在请求路径上。
+Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；只有显式指定、命中基准文本规则，或观察到执行困难时才升级到 Kimi。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，分流失败则回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
 
 ### 核心组件
 
