@@ -4,6 +4,12 @@ All notable changes are documented here. The format follows Keep a Changelog and
 
 The version area with the problem analysis and measured evidence lives in [VERSIONS.md](VERSIONS.md).
 
+## [Unreleased]
+
+### Documentation
+
+- README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.
+
 ## [1.6.2] - 2026-11-27
 
 De-escalation correctness release. Existing configuration keys keep their defaults (new keys have defaults of their own); the correctness fixes below apply immediately, and the latency checkpoint is opt-in.

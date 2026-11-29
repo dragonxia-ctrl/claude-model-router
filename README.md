@@ -61,71 +61,53 @@ This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the 
 ## Architecture
 
 ```mermaid
-flowchart LR
-    CC[Claude Code<br/>terminal · desktop · IDE]
-    MOD[usage-probe mod<br/>turn and session usage]
-    R[Local router<br/>127.0.0.1:17861<br/>Messages API · health · version · metrics]
-    CFG[(config.json)]
-    DE{Classifier + decision engine}
-    K[Kimi provider]
-    DS[DeepSeek provider]
-    CL[DeepSeek<br/>semantic triage]
-    MOON[api.moonshot.cn]
-    DEEP[api.deepseek.com]
-    LOG[(router.log)]
-    TEL[(telemetry JSONL<br/>optional)]
-    VC[(version-cache.json)]
-    ASTATE[(auto-update-state.json)]
-    SL[status-line.mjs<br/>per-terminal strip]
-    VREF[version-status.mjs refresh<br/>throttled child]
-    VCHK[version checker]
-    AU[auto-update.mjs]
-    UP[router-update.mjs]
-    GH[(GitHub)]
+flowchart TB
+    CC["Claude Code<br/>terminal · desktop · IDE"]
 
-    CC -->|Anthropic Messages API| R
-    MOD -.->|renders usage footer| CC
-    CFG -->|load · SIGHUP reload| R
-    R --> DE
-    DE -->|default| DS
-    DE -->|evidence · progress| K
-    DE -->|recovery probe| DS
-    DE -->|semantic triage| CL
-    CL --> DE
-    K --> MOON
-    DS --> DEEP
-    CL --> DEEP
-    MOON -->|SSE / JSON| R
-    DEEP -->|SSE / JSON| R
-    R -->|SSE / JSON| CC
-    R -->|route_decision · started · request_complete · probe outcome| LOG
-    R -.->|optional JSONL persistence| TEL
-    LOG --> SL
-    CFG --> SL
-    VC --> SL
-    ASTATE --> SL
-    CC -->|session_id on stdin| SL
-    SL -->|native status line| CC
-    SL -.->|stale cache · detached| VREF
-    VREF -->|one GitHub read| GH
-    VREF --> VC
-    R -->|startup · /version · every 30 min| VCHK
-    VCHK -->|releases · package.json · tags| GH
-    VCHK --> VC
-    R -->|periodic tick| AU
-    CFG --> AU
-    VC --> AU
-    AU -->|spawns detached| UP
-    AU --> ASTATE
-    UP -->|fetch main| GH
-    UP -->|tests · backup · deploy · restart| R
+    subgraph R["Local router · 127.0.0.1:17861"]
+        PROXY["Proxy<br/>auth · rewrite · stream"]
+        CLS["Classifier<br/>explicit · text · progress"]
+        DEC["Decision engine<br/>sticky residency<br/>recovery probes"]
+        PROXY --> CLS --> DEC
+    end
+
+    DS["DeepSeek<br/>api.deepseek.com<br/>default"]
+    KM["Kimi<br/>api.moonshot.cn<br/>escalation"]
+    TR["Semantic triage<br/>DeepSeek · low effort"]
+    CFG[("config.json")]
+
+    CC <-->|"Anthropic Messages API · SSE"| PROXY
+    DEC -->|"default · recovered"| DS
+    DEC -->|"hard · stuck · forced"| KM
+    DEC -.->|"unclassified task"| TR
+    TR -.->|"provider · confidence"| DEC
+    CFG -.->|"routing · keys"| R
+
+    classDef client fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b
+    classDef core fill:#ffffff,stroke:#94a3b8,color:#0f172a
+    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
+    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
+    classDef triage fill:#f8fafc,stroke:#60a5fa,color:#1e3a8a
+    classDef config fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class CC client
+    class PROXY,CLS,DEC core
+    class DS deepseek
+    class KM kimi
+    class TR triage
+    class CFG config
+    style R fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px,color:#0f172a
 ```
 
-The request path is the left half. The status line and updater are side
-channels: the status-line render reads local files only, while its stale-cache
-refresh and every install run as detached children, so neither blocks a
-request. Health, version, metrics, and routing-control endpoints are served by
-the same router process and are not on the request path.
+Claude Code sends Anthropic Messages requests only to the local router. The
+router authenticates each request, rewrites provider-bound blocks, and asks the
+classifier and decision engine which provider should serve it. DeepSeek is the
+default; Kimi is selected only by an explicit choice, a benchmark text rule, or
+observed execution difficulty. Tasks that no rule classifies may receive one
+low-effort triage call to DeepSeek, and any triage failure falls back to
+DeepSeek. The chosen provider's SSE stream returns through the proxy unchanged.
+Configuration supplies routing thresholds and provider credentials. Health,
+telemetry, the status line, and the updater are side channels; they are listed
+in the component tables below and do not sit on the request path.
 
 ### Components
 
