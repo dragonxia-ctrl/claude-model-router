@@ -100,6 +100,33 @@ flowchart TB
 
 Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；只有显式指定、命中基准文本规则，或观察到执行困难时才升级到 Kimi。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，分流失败则回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
 
+### 路由状态机
+
+```mermaid
+flowchart TB
+    DS["DeepSeek<br/>默认 · 已恢复"]
+    KM["Kimi<br/>粘性驻留"]
+    PR["探针<br/>成功请求"]
+    PB["试用期<br/>连续干净请求"]
+
+    DS -->|"Kimi 优势 / 复发"| KM
+    KM -->|"最低驻留 + 干净检查点<br/>（慢性任务 ×2）"| PR
+    PR -->|"探针完成"| PB
+    PB -->|"试用期通过"| DS
+    PR -->|"质量失败<br/>退避 8 → 16"| KM
+    PB -->|"质量失败<br/>退避 8 → 16"| KM
+    PR -.->|"可用性故障<br/>不消耗尝试"| KM
+
+    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
+    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
+    classDef trial fill:#f8fafc,stroke:#94a3b8,stroke-width:1.5px,color:#0f172a
+    class DS deepseek
+    class KM kimi
+    class PR,PB trial
+```
+
+任务默认从 DeepSeek 开始；只有显式选择、基准证据或观察到执行困难时才升级到 Kimi。进入 Kimi 后是粘性的，直到满足最低驻留并出现干净的恢复检查点（慢性任务需要连续两个）才允许探针。探针成功只让 DeepSeek 进入试用期，而不是直接恢复；试用期需要连续多个干净的主请求，之后任务才算已恢复；也只有试用期通过才会清零恢复尝试计数。质量失败——无效的探针请求、严重证据或已确认的软证据——会带封顶指数退避回到 Kimi（默认 8，之后 16）；可用性故障不消耗恢复尝试。软证据需要跨两次评审确认（`relapse_pending`）才计为复发。
+
 ### 核心组件
 
 | 路径 | 职责 |

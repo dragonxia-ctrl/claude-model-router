@@ -109,6 +109,33 @@ Configuration supplies routing thresholds and provider credentials. Health,
 telemetry, the status line, and the updater are side channels; they are listed
 in the component tables below and do not sit on the request path.
 
+### Routing state machine
+
+```mermaid
+flowchart TB
+    DS["DeepSeek<br/>default · recovered"]
+    KM["Kimi<br/>sticky residency"]
+    PR["Probe<br/>successful requests"]
+    PB["Probation<br/>consecutive clean requests"]
+
+    DS -->|"Kimi advantage / relapse"| KM
+    KM -->|"min residency + clean checkpoint<br/>(chronic: 2 checkpoints)"| PR
+    PR -->|"probe complete"| PB
+    PB -->|"probation passes"| DS
+    PR -->|"quality failure<br/>backoff 8 → 16"| KM
+    PB -->|"quality failure<br/>backoff 8 → 16"| KM
+    PR -.->|"availability failure<br/>no attempt consumed"| KM
+
+    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
+    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
+    classDef trial fill:#f8fafc,stroke:#94a3b8,stroke-width:1.5px,color:#0f172a
+    class DS deepseek
+    class KM kimi
+    class PR,PB trial
+```
+
+A task starts on DeepSeek. It moves to Kimi only on explicit selection, benchmark evidence, or observed execution difficulty. Kimi is then sticky until the minimum residency and a clean recovery checkpoint allow a probe; chronic tasks need two consecutive clean checkpoints. The probe's successful requests put DeepSeek on probation, not on the recovered path: probation needs consecutive clean main requests before the task counts as recovered, and only that pass clears the recovery-attempt counter. A quality failure — an invalid probe request, serious evidence, or confirmed soft evidence — returns to Kimi with capped exponential backoff (8, then 16 by default); an availability failure returns without consuming a recovery attempt. Soft evidence is confirmed across two reviews (`relapse_pending`) before it counts as a relapse.
+
 ### Components
 
 | Path | Responsibility |
