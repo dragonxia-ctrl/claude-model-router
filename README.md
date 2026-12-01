@@ -12,7 +12,7 @@ A local, safety-first routing proxy for **Claude Code**. It keeps DeepSeek as th
 >
 > This is an independent community project. It is not affiliated with or endorsed by Anthropic, DeepSeek, or Moonshot AI. Claude Code is a product of Anthropic.
 
-**Version information:** [CHANGELOG.md](CHANGELOG.md) — what each release changed. Current release: **v1.6.2**. The measurement log through 1.2.0 remains in [VERSIONS.md](VERSIONS.md).
+**Version information:** [CHANGELOG.md](CHANGELOG.md) — what each release changed. Current release: **v1.6.3**. The measurement log through 1.2.0 remains in [VERSIONS.md](VERSIONS.md).
 
 ---
 
@@ -160,7 +160,7 @@ in the component tables below and do not sit on the request path.
 6. Thinking artifacts are made safe for the target provider: redacted blocks and cross-provider signatures are removed, and every DeepSeek assistant turn is guaranteed a thinking block.
 7. The request is forwarded upstream with the provider's key.
 8. Response status, content type, SSE chunks, and retry headers are passed back unchanged.
-9. A structured log line records the resolved provider and model, the client's requested model, reason, source, stream flag, progress stats, conversation/task keys, the 16-hex session tag, capability/media kinds, the de-escalation checkpoint and outcome, and Kimi residency counters; probe attempts also write `deescalation_probe_outcome`. Prompts, session UUIDs, and API keys are not logged.
+9. A structured log line records the resolved provider and model, the client's requested model, reason, source, stream flag, progress stats, conversation/task keys, the 16-hex session tag, capability/media kinds, the de-escalation checkpoint and outcome, entry-window blockers and health, probation/attempt counters, and Kimi residency counters; probe and probation attempts also write `deescalation_probe_outcome`. Prompts, session UUIDs, and API keys are not logged.
 
 ### Routing policy
 
@@ -175,7 +175,7 @@ The default policy is intentionally conservative. It is based on public comparis
 | Frontier math, complex visual reasoning | Kimi advantage | Kimi |
 | Video media blocks | Only Kimi can consume video | Kimi (hard, never de-escalates) |
 
-Kimi residency is bounded rather than permanent. After four Kimi requests by default, a clean recent execution window at a recovery checkpoint permits two DeepSeek probe requests. A checkpoint is a new human message, or — inside a long tool-use turn — every 12 new tool calls, every 6 Kimi requests, or every 5 minutes of the same task, whichever comes first. New failures return to Kimi with capped exponential backoff; after three failed probes, recovery is retried at the first clean checkpoint past 16 Kimi requests rather than stopping forever. Only actual video media never automatically de-escalates. A text mention of video is not a capability requirement, and non-streaming auxiliary calls stay on the default provider. Explicit model selection still wins. `claude-router state` and `claude-router deescalate` expose the live residency state and a manual recovery checkpoint.
+Kimi residency is bounded rather than permanent. After four Kimi requests by default, a clean recent execution window at a recovery checkpoint permits two DeepSeek probe requests. A successful probe enters a four-request probation window; only consecutive clean requests mark the task recovered, so HTTP reachability alone cannot cause a rapid Kimi → DeepSeek → Kimi pulse. A checkpoint is a new human message, or — inside a long tool-use turn — every 12 new tool calls, every 6 Kimi requests, or every 5 minutes of the same task, whichever comes first. New failures return to Kimi with capped exponential backoff; failed probation and later relapses inherit the attempt count, and after three failed probes recovery is retried at the first clean checkpoint past 16 Kimi requests rather than stopping forever. Chronically unstable tasks must pass consecutive clean checkpoints before probing. Only actual video media never automatically de-escalates. A text mention of video is not a capability requirement, and non-streaming auxiliary calls stay on the default provider. Explicit model selection still wins. `claude-router state` and `claude-router deescalate` expose the live residency state and a manual recovery checkpoint.
 
 The exact rules, tuning knobs, and open-source design references are documented in [docs/routing-policy.md](docs/routing-policy.md).
 
@@ -410,6 +410,7 @@ The active config lives at `~/.claude/model-router/config.json` and is never com
       "enabled": true,
       "minKimiRequests": 4,
       "probeRequests": 2,
+      "probationRequests": 4,
       "maxAttempts": 3,
       "maxBackoffRequests": 16,
       "windowToolCalls": 12,
@@ -418,6 +419,10 @@ The active config lives at `~/.claude/model-router/config.json` and is never com
       "retryAfterExhaustedRequests": 16,
       "minFailureDenominator": 10,
       "relapseConfirmations": 2,
+      "chronicFailureThreshold": 6,
+      "chronicRepeatedErrorGroups": 2,
+      "chronicConsecutiveFailures": 3,
+      "chronicCleanCheckpoints": 2,
       "latencyCheckpoint": {
         "enabled": false
       }
@@ -552,12 +557,12 @@ The same setting can point at `status-line.mjs` instead, which puts the model ac
 }
 ```
 
-It reads `session_id` from the JSON Claude Code passes on stdin and renders `● Kimi 12s  ███…  router v1.6.2 · latest v1.6.2`: the model serving the current request, an 80-second sample of DeepSeek (blue) and Kimi (amber) traffic, and the same release states listed below. The strip shows only this terminal's activity when the router log carries session tags (Claude Code requests always do; older logs render the global view). `CLAUDE_ROUTER_CELLS` and `CLAUDE_ROUTER_CELL_MS` widen the sample. `claude-router update` deploys the strip with the runtime (`src/status-line.mjs`, `src/activity.mjs`, and `src/session.mjs`).
+It reads `session_id` from the JSON Claude Code passes on stdin and renders `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`: the model serving the current request, an 80-second sample of DeepSeek (blue) and Kimi (amber) traffic, and the same release states listed below. The strip shows only this terminal's activity when the router log carries session tags (Claude Code requests always do; older logs render the global view). `CLAUDE_ROUTER_CELLS` and `CLAUDE_ROUTER_CELL_MS` widen the sample. `claude-router update` deploys the strip with the runtime (`src/status-line.mjs`, `src/activity.mjs`, and `src/session.mjs`).
 
 The status line uses local files only on the render path and shows:
 
-- `router v1.6.2 · latest v1.6.2` dimmed when the running release is current.
-- An amber `router v1.6.2 · v1.6.3 available` when a newer release exists. With automatic updates on, it appends `· auto-update on`, `· auto-update running`, or `· auto-update failed`.
+- `router v1.6.3 · latest v1.6.3` dimmed when the running release is current.
+- An amber `router v1.6.3 · v1.6.4 available` when a newer release exists. With automatic updates on, it appends `· auto-update on`, `· auto-update running`, or `· auto-update failed`.
 - An amber `router v1.3.0 · update installed, restart to update` when the deployed `version.mjs` is newer than the running process.
 
 When the cached check is older than ten minutes, the helper starts a detached, throttled `--refresh` child; that child asks GitHub once and updates the cache, so a new release appears even if the router predates it and was never restarted. The child is silent on failure and several Claude Code windows share one refresh slot. No provider tokens are used, and there is no output when the router has never reported a version. Outside Claude Code, `claude-router version` prints the same release information and the automatic-update switch.

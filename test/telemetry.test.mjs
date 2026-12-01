@@ -79,6 +79,43 @@ test('telemetry records generation speed, switch cost and probe failure class', 
   assert.equal(duration.buckets[0].leSeconds, 0.05);
 });
 
+test('checkpoint, probation and blocked-recovery metrics are exported', () => {
+  const telemetry = createTelemetry();
+  telemetry.recordRequest({
+    at: new Date().toISOString(), requestId: 'checkpoint-1', provider: 'deepseek', model: 'deepseek-flash',
+    purpose: 'main', outcome: 'success', durationMs: 100,
+    route: {
+      selectedProvider: 'deepseek', source: 'deescalation_probe', previousProvider: 'kimi',
+      deescalationOutcome: 'probe_started', deescalationCheckpoint: 'request_window',
+      deescalationCheckpointOutcome: 'probe_started', deescalationEntryClean: true,
+    },
+  });
+  telemetry.recordRequest({
+    at: new Date().toISOString(), requestId: 'checkpoint-2', provider: 'kimi', model: 'kimi-k3.1-pro',
+    purpose: 'main', outcome: 'success', durationMs: 100,
+    route: {
+      selectedProvider: 'kimi', source: 'sticky', previousProvider: 'deepseek',
+      deescalationOutcome: 'recovery_blocked', deescalationCheckpoint: 'tool_window',
+      deescalationCheckpointOutcome: 'recovery_blocked', deescalationEntryClean: false,
+      deescalationBlockers: ['trailing tool failures'],
+    },
+  });
+  telemetry.recordRequest({
+    at: new Date().toISOString(), requestId: 'probation-1', provider: 'deepseek', model: 'deepseek-flash',
+    purpose: 'main', outcome: 'success', durationMs: 100,
+    route: {
+      selectedProvider: 'deepseek', source: 'probation', previousProvider: 'kimi',
+      deescalationOutcome: 'probation_passed', deescalationCheckpoint: null,
+    },
+  });
+  const text = telemetry.renderPrometheus();
+  assert.match(text, /claude_router_checkpoints_total\{kind="request_window",outcome="probe_started"\} 1/);
+  assert.match(text, /claude_router_checkpoints_total\{kind="tool_window",outcome="recovery_blocked"\} 1/);
+  assert.match(text, /claude_router_checkpoint_evaluations_total\{kind="request_window",result="clean"\} 1/);
+  assert.match(text, /claude_router_checkpoint_evaluations_total\{kind="tool_window",result="blocked"\} 1/);
+  assert.match(text, /claude_router_probation_total\{outcome="probation_passed"\} 1/);
+});
+
 test('telemetry records bounded metrics, real token counters, and Prometheus histograms', () => {
   const telemetry = createTelemetry();
   telemetry.recordRequest({

@@ -1,7 +1,7 @@
 import { classifyRequest } from './classifier.mjs';
 import { classifySemantically } from './semantic.mjs';
 import { analyzeRecoveryWindow } from './progress.mjs';
-import { backoffRequests, deescalationSettings, evaluateRecovery, probeFailureClass } from './deescalation.mjs';
+import { backoffRequests, chronicRecoveryTask, deescalationSettings, evaluateRecovery, probeFailureClass } from './deescalation.mjs';
 
 const STATE_KEY_SEPARATOR = '\u0000';
 
@@ -32,6 +32,14 @@ function initialState(decision, settings, at = Date.now()) {
     attempts: 0,
     probeSuccesses: 0,
     recovered: false,
+    // A successful probe only starts probation; it is not yet proof that the
+    // task is stable on DeepSeek. `probationRequests` counts subsequent main
+    // requests and `probationReady` means the current clean request can close
+    // probation once its upstream outcome is known.
+    probation: false,
+    probationClean: 0,
+    probationReady: false,
+    cleanStreak: 0,
     relapseStreak: 0,
     latencyCooldown: 0,
     availabilityFailures: 0,
@@ -162,6 +170,13 @@ export function createDecisionEngine(getConfig, options = {}) {
     // During a half-open probe, too little tool activity is not itself a
     // relapse. New failures, repeated errors and failed verification are.
     const health = evaluateRecovery(recovery, { ...settings, minRecentToolCalls: 0 });
+    // Tasks with substantial cumulative failure evidence must pass more than
+    // one clean checkpoint before another probe; a single quiet window is not
+    // proof that an unstable task has actually recovered.
+    const chronic = chronicRecoveryTask(decision.stats, settings);
+    const requiredCleanCheckpoints = chronic
+      ? Math.max(1, settings.chronicCleanCheckpoints ?? 2)
+      : 1;
     let transition = null;
 
     const confirmations = Math.max(1, settings.relapseConfirmations ?? 1);
@@ -211,6 +226,89 @@ export function createDecisionEngine(getConfig, options = {}) {
           reason: `DeepSeek recovery probe ${state.probeSuccesses + 1}/${settings.probeRequests}`,
         };
         transition = { outcome: 'probe_continue' };
+      }
+    } else if (previous.probation) {
+      // A probe only buys a probation trial. The task becomes recovered after
+      // `probationRequests` consecutive clean main requests. The final request
+      // is closed in observe(), so an upstream failure cannot pass probation.
+      const probationTarget = Math.max(1, settings.probationRequests ?? 1);
+      const nextClean = entry.clean && health.clean ? (previous.probationClean || 0) + 1 : 0;
+      if (decision.hardCapability || health.serious) {
+        const attempts = (previous.attempts || 0) + 1;
+        Object.assign(state, kimiState(decision, previous, settings, attempts, now()));
+        decision = {
+          ...decision,
+          provider: 'kimi',
+          source: decision.hardCapability ? 'probation_blocked' : 'probation_relapsed',
+          reason: decision.hardCapability
+            ? 'hard capability requires Kimi'
+            : `DeepSeek probation relapsed: ${health.blockers.join('; ')}`,
+        };
+        transition = {
+          outcome: decision.hardCapability ? 'probation_blocked' : 'probation_relapsed',
+          attempts,
+          blockers: health.blockers,
+        };
+      } else if (health.soft) {
+        const streak = (previous.relapseStreak || 0) + 1;
+        if (streak >= confirmations) {
+          const attempts = (previous.attempts || 0) + 1;
+          Object.assign(state, kimiState(decision, previous, settings, attempts, now()));
+          decision = {
+            ...decision,
+            provider: 'kimi',
+            source: 'probation_relapsed',
+            reason: `DeepSeek probation relapsed after ${streak} reviews: ${health.blockers.join('; ')}`,
+          };
+          transition = { outcome: 'probation_relapsed', attempts, streak, blockers: health.blockers };
+        } else {
+          state.relapseStreak = streak;
+          state.provider = 'deepseek';
+          state.phase = 'deepseek';
+          state.probation = true;
+          state.probationClean = 0;
+          state.probationReady = false;
+          decision = {
+            ...decision,
+            provider: 'deepseek',
+            source: 'probation',
+            reason: `probation failure pending confirmation ${streak}/${confirmations}: ${health.blockers.join('; ')}`,
+          };
+          transition = { outcome: 'probation_pending', streak, confirmations, blockers: health.blockers };
+        }
+      } else if (nextClean >= probationTarget) {
+        state.provider = 'deepseek';
+        state.phase = 'deepseek';
+        state.probation = true;
+        state.probationClean = nextClean;
+        state.probationReady = true;
+        state.relapseStreak = 0;
+        decision = {
+          ...decision,
+          provider: 'deepseek',
+          source: 'probation',
+          reason: `DeepSeek probation clean ${nextClean}/${probationTarget}; awaiting request outcome`,
+        };
+        transition = { outcome: 'probation_ready', streak: nextClean, required: probationTarget };
+      } else {
+        state.provider = 'deepseek';
+        state.phase = 'deepseek';
+        state.probation = true;
+        state.probationClean = nextClean;
+        state.probationReady = false;
+        state.relapseStreak = 0;
+        decision = {
+          ...decision,
+          provider: 'deepseek',
+          source: 'probation',
+          reason: `DeepSeek probation clean window ${nextClean}/${probationTarget}`,
+        };
+        transition = {
+          outcome: 'probation',
+          streak: nextClean,
+          required: probationTarget,
+          blockers: entry.clean ? null : entry.blockers,
+        };
       }
     } else if (previous.recovered) {
       // The original soft capability/progress reasons are cumulative. After a
@@ -265,6 +363,11 @@ export function createDecisionEngine(getConfig, options = {}) {
       state.phase = 'kimi';
       state.provider = 'kimi';
       state.kimiRequests += 1;
+      // A chronic task must show consecutive clean checkpoints, not one quiet
+      // sample. Ordinary tasks keep the one-clean-checkpoint behaviour.
+      if (checkpoint) {
+        state.cleanStreak = entry.clean ? (previous.cleanStreak || 0) + 1 : 0;
+      }
       decision = {
         ...decision,
         provider: 'kimi',
@@ -279,7 +382,8 @@ export function createDecisionEngine(getConfig, options = {}) {
         if (checkpoint) transition = { outcome: 'attempts_exhausted' };
       } else if (previous.kimiRequests < state.requiredKimiRequests) {
         if (checkpoint) transition = { outcome: 'backoff' };
-      } else if (checkpoint && entry.clean) {
+      } else if (checkpoint && entry.clean && state.cleanStreak >= requiredCleanCheckpoints) {
+        const cleanStreakAtProbe = state.cleanStreak;
         state.kimiRequests = previous.kimiRequests;
         state.phase = 'probe';
         state.provider = 'deepseek';
@@ -288,15 +392,36 @@ export function createDecisionEngine(getConfig, options = {}) {
         // pending soft failure from the previous cycle could relapse after one
         // review of the new cycle.
         state.relapseStreak = 0;
+        state.cleanStreak = 0;
         decision = {
           ...decision,
           provider: 'deepseek',
           source: 'deescalation_probe',
           reason: `clean recent window at ${checkpointKind === 'user' ? 'a new user' : `a ${checkpointKind}`} checkpoint`,
         };
-        transition = { outcome: 'probe_started' };
+        transition = {
+          outcome: 'probe_started',
+          cleanStreak: cleanStreakAtProbe,
+          requiredCleanCheckpoints,
+          chronic,
+        };
+      } else if (checkpoint && entry.clean) {
+        transition = {
+          outcome: 'recovery_stabilizing',
+          cleanStreak: state.cleanStreak,
+          requiredCleanCheckpoints,
+          chronic,
+          blockers: [`${state.cleanStreak}/${requiredCleanCheckpoints} consecutive clean checkpoints`],
+        };
       } else if (checkpoint && !entry.clean) {
-        transition = { outcome: 'recovery_blocked' };
+        state.cleanStreak = 0;
+        transition = {
+          outcome: 'recovery_blocked',
+          cleanStreak: 0,
+          requiredCleanCheckpoints,
+          chronic,
+          blockers: entry.blockers,
+        };
       }
     }
 
@@ -307,7 +432,29 @@ export function createDecisionEngine(getConfig, options = {}) {
       state.requestsAtCheck = state.kimiRequests;
       state.checkpointAt = now();
     }
-    return { decision, state, transition, checkpoint: checkpoint ? checkpointKind : null };
+    const audit = {
+      checkpoint: checkpoint ? checkpointKind : null,
+      entryClean: checkpoint ? entry.clean : null,
+      entryBlockers: checkpoint ? entry.blockers : null,
+      health: checkpoint ? {
+        clean: health.clean,
+        serious: health.serious,
+        soft: health.soft,
+        blockers: health.blockers,
+      } : null,
+      chronic,
+      requiredCleanCheckpoints,
+      cleanStreak: state.cleanStreak || 0,
+      attempts: state.attempts || 0,
+      probeSuccesses: state.probeSuccesses || 0,
+      relapseStreak: state.relapseStreak || 0,
+      availabilityFailures: state.availabilityFailures || 0,
+      probation: state.probation === true,
+      probationClean: state.probationClean || 0,
+      probationReady: state.probationReady === true,
+      requiredProbationRequests: Math.max(1, settings.probationRequests ?? 1),
+    };
+    return { decision, state, transition, checkpoint: checkpoint ? checkpointKind : null, audit };
   }
 
   async function resolve(body, { semantic = true, session = null } = {}) {
@@ -319,14 +466,16 @@ export function createDecisionEngine(getConfig, options = {}) {
     let state = null;
     let transition = null;
     let checkpoint = null;
+    let audit = null;
 
     if (sameTask && settings.enabled && config.providers?.deepseek?.apiKey && decision.source !== 'explicit'
-      && (previous.phase === 'kimi' || previous.phase === 'probe' || previous.recovered)) {
+      && (previous.phase === 'kimi' || previous.phase === 'probe' || previous.recovered || previous.probation)) {
       const plan = planRecovery(decision, previous, body, settings);
       decision = plan.decision;
       state = plan.state;
       transition = plan.transition;
       checkpoint = plan.checkpoint;
+      audit = plan.audit;
     } else {
       if (sameTask && decision.source !== 'explicit' && previous.provider === 'kimi') {
         decision = {
@@ -340,7 +489,8 @@ export function createDecisionEngine(getConfig, options = {}) {
       } else if (semantic && decision.source !== 'explicit') {
         decision = await semanticResolve(decision, config);
       }
-      if (sameTask && decision.source !== 'explicit' && decision.provider === previous.phase && !previous.recovered) {
+      if (sameTask && decision.source !== 'explicit' && decision.provider === previous.phase
+        && !previous.recovered && !previous.probation) {
         state = { ...previous, provider: decision.provider, lastUserIndex: decision.lastUserIndex, at: now() };
         if (decision.provider === 'kimi') state.kimiRequests += 1;
       } else {
@@ -357,6 +507,7 @@ export function createDecisionEngine(getConfig, options = {}) {
       state,
       transition,
       checkpoint,
+      audit,
     };
   }
 
@@ -386,9 +537,75 @@ export function createDecisionEngine(getConfig, options = {}) {
     // when this request is not part of a probe.
     options.latencyTracker?.observe?.(record);
     const previous = history.get(stateKeyFor(decision));
-    if (!previous || previous.phase !== 'probe') return null;
-    if (decision.source === 'explicit' || decision.provider !== 'deepseek') return null;
+    if (!previous) return null;
     const settings = deescalationSettings(getConfig());
+    if (previous.probation) {
+      if (decision.source === 'explicit' || decision.provider !== 'deepseek') return null;
+      const state = { ...previous, at: now() };
+      // A clean request was already counted in planRecovery. Any non-success
+      // breaks the probation streak; a transport failure says nothing about
+      // task quality, so it does not consume a quality attempt or return to Kimi.
+      if (record.outcome !== 'success') {
+        state.probationClean = 0;
+        state.probationReady = false;
+        if (record.outcome === 'client_aborted') {
+          history.set(stateKeyFor(decision), state);
+          return null;
+        }
+        const failureClass = probeFailureClass(record);
+        state.lastProbationFailure = {
+          at: record.at || new Date(now()).toISOString(),
+          class: failureClass,
+          outcome: record.outcome ?? null,
+          httpStatus: record.httpStatus ?? null,
+          errorKind: record.errorKind ?? null,
+        };
+        history.set(stateKeyFor(decision), state);
+        return {
+          outcome: 'probation_request_failed',
+          failureClass,
+          attempts: state.attempts || 0,
+          probeSuccesses: state.probeSuccesses || 0,
+          relapseStreak: 0,
+          availabilityFailures: state.availabilityFailures || 0,
+          requiredKimiRequests: state.requiredKimiRequests || 0,
+          probation: true,
+          probationClean: 0,
+          requiredProbationRequests: Math.max(1, settings.probationRequests ?? 1),
+          httpStatus: record.httpStatus ?? null,
+          errorKind: record.errorKind ?? null,
+        };
+      }
+      if (!previous.probationReady) return null;
+      // The final clean probation request succeeded. Only now is the task
+      // recovered; a successful HTTP probe alone was not enough.
+      state.probation = false;
+      state.probationClean = 0;
+      state.probationReady = false;
+      state.phase = 'deepseek';
+      state.provider = 'deepseek';
+      state.recovered = true;
+      state.attempts = 0;
+      state.relapseStreak = 0;
+      state.cleanStreak = 0;
+      state.requestsAtCheck = 0;
+      state.checkpointAt = now();
+      state.forceCheckpoint = false;
+      history.set(stateKeyFor(decision), state);
+      return {
+        outcome: 'probation_passed',
+        attempts: 0,
+        probeSuccesses: state.probeSuccesses || 0,
+        relapseStreak: 0,
+        availabilityFailures: state.availabilityFailures || 0,
+        requiredKimiRequests: 0,
+        probation: false,
+        probationClean: 0,
+        requiredProbationRequests: Math.max(1, settings.probationRequests ?? 1),
+      };
+    }
+    if (previous.phase !== 'probe') return null;
+    if (decision.source === 'explicit' || decision.provider !== 'deepseek') return null;
     const state = { ...previous, at: now() };
     let transition = null;
 
@@ -398,6 +615,10 @@ export function createDecisionEngine(getConfig, options = {}) {
       state.kimiRequests = 0;
       state.probeSuccesses = 0;
       state.recovered = false;
+      state.probation = false;
+      state.probationClean = 0;
+      state.probationReady = false;
+      state.cleanStreak = 0;
       // The failed probe ends the current confirmation series; the next probe
       // must collect its own evidence. Without this, a pending soft failure
       // survives a 5xx/400 probe failure and can relapse the next cycle early.
@@ -425,7 +646,10 @@ export function createDecisionEngine(getConfig, options = {}) {
         transition = {
           outcome: 'probe_unavailable',
           failureClass,
-          attempts: state.attempts,
+          attempts: state.attempts || 0,
+          probeSuccesses: 0,
+          relapseStreak: 0,
+          probation: false,
           availabilityFailures: state.availabilityFailures,
           requiredKimiRequests: state.requiredKimiRequests,
           httpStatus: record.httpStatus ?? null,
@@ -442,6 +666,9 @@ export function createDecisionEngine(getConfig, options = {}) {
           outcome: 'probe_invalid_request',
           failureClass,
           attempts: state.attempts,
+          probeSuccesses: 0,
+          relapseStreak: 0,
+          probation: false,
           requiredKimiRequests: state.requiredKimiRequests,
           httpStatus: record.httpStatus ?? null,
           errorKind: record.errorKind ?? null,
@@ -455,14 +682,37 @@ export function createDecisionEngine(getConfig, options = {}) {
         state.phase = 'deepseek';
         state.kimiRequests = 0;
         state.requiredKimiRequests = 0;
-        state.attempts = 0;
-        state.recovered = true;
+        // Do not reset attempts here. A probe proves reachability; attempts are
+        // cleared only when the post-probe probation window is clean, so a
+        // repeated recovery/relapse cycle inherits its exponential backoff.
+        state.recovered = false;
+        state.probation = true;
+        state.probationClean = 0;
+        state.probationReady = false;
+        state.cleanStreak = 0;
         state.relapseStreak = 0;
         state.latencyCooldown = 0;
         state.requestsAtCheck = 0;
         state.checkpointAt = now();
         state.forceCheckpoint = false;
-        transition = { outcome: 'probe_succeeded' };
+        transition = {
+          outcome: 'probe_succeeded',
+          attempts: state.attempts || 0,
+          probeSuccesses: state.probeSuccesses,
+          probation: true,
+          probationClean: 0,
+          requiredProbationRequests: Math.max(1, settings.probationRequests ?? 1),
+          relapseStreak: 0,
+          availabilityFailures: 0,
+          requiredKimiRequests: 0,
+        };
+      } else {
+        transition = {
+          outcome: 'probe_continue',
+          attempts: state.attempts || 0,
+          probeSuccesses: state.probeSuccesses,
+          requiredProbeRequests: settings.probeRequests,
+        };
       }
     }
     if (transition?.failureClass) {
@@ -489,10 +739,15 @@ export function createDecisionEngine(getConfig, options = {}) {
       attempts: state.attempts,
       probeSuccesses: state.probeSuccesses,
       recovered: state.recovered,
+      probation: state.probation === true,
+      probationClean: state.probationClean || 0,
+      probationReady: state.probationReady === true,
+      cleanStreak: state.cleanStreak || 0,
       relapseStreak: state.relapseStreak || 0,
       latencyCooldown: state.latencyCooldown || 0,
       availabilityFailures: state.availabilityFailures || 0,
       lastProbeFailure: state.lastProbeFailure || null,
+      lastProbationFailure: state.lastProbationFailure || null,
       toolCallsAtCheck: state.toolCallsAtCheck,
       requestsAtCheck: state.requestsAtCheck,
       checkpointAt: state.checkpointAt ? new Date(state.checkpointAt).toISOString() : null,
@@ -521,8 +776,13 @@ export function createDecisionEngine(getConfig, options = {}) {
         attempts: 0,
         probeSuccesses: 0,
         recovered: false,
+        probation: false,
+        probationClean: 0,
+        probationReady: false,
+        cleanStreak: 0,
         relapseStreak: 0,
         latencyCooldown: 0,
+        lastProbationFailure: null,
         forceCheckpoint: true,
         checkpointAt: 0,
         at: now(),

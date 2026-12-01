@@ -20,6 +20,7 @@ function config(policy = {}) {
       deescalation: {
         minKimiRequests: 1,
         probeRequests: 1,
+        probationRequests: 1,
         maxAttempts: 2,
         maxBackoffRequests: 8,
         minRecentToolCalls: 0,
@@ -65,7 +66,12 @@ test('Kimi stickiness is bounded and a successful probe stays on DeepSeek', asyn
 
   const stable = await round(engine, checkpoint);
   assert.equal(stable.decision.provider, 'deepseek');
-  assert.equal(stable.decision.source, 'deescalated');
+  assert.equal(stable.decision.source, 'probation');
+  assert.equal(engine.routingState()[0].recovered, true);
+
+  const recovered = await round(engine, checkpoint);
+  assert.equal(recovered.decision.provider, 'deepseek');
+  assert.equal(recovered.decision.source, 'deescalated');
 });
 
 test('de-escalation starts only at a new human checkpoint', async () => {
@@ -194,7 +200,8 @@ test('cumulative escalation failures do not block a clean recent recovery window
   const result = await round(engine, followUp(messages));
   assert.equal(result.decision.stats.failedVerifications, 2, 'cumulative escalation evidence remains visible');
   assert.equal(result.decision.provider, 'deepseek');
-  assert.ok(['probe', 'deescalated'].includes(result.decision.source), result.decision.source);
+  assert.ok(['probe', 'probation', 'deescalated'].includes(result.decision.source), result.decision.source);
+  assert.equal(engine.routingState()[0].recovered, true);
 });
 
 test('maximum failed attempts keep the task on Kimi when periodic retry is disabled', async () => {

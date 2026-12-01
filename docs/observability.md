@@ -52,6 +52,9 @@ Important metric families:
 - `claude_router_provider_switches_total{from_provider,to_provider,source}`
 - `claude_router_escalations_total{from_provider,to_provider,source}`
 - `claude_router_deescalation_total{outcome}`
+- `claude_router_checkpoints_total{kind,outcome}` (`kind` is the checkpoint clock; `outcome` is the pre-request transition)
+- `claude_router_checkpoint_evaluations_total{kind,result}` (`result` is `clean` or `blocked`)
+- `claude_router_probation_total{outcome}` (`probation`, `probation_ready`, `probation_passed`, `probation_pending`, `probation_relapsed`, `probation_request_failed`)
 - `claude_router_probe_failures_total{failure_class}` (`unavailable` or `invalid_request`)
 - `claude_router_relapses_total{outcome}`
 - `claude_router_output_tokens_per_second{provider,model,purpose}`
@@ -73,12 +76,16 @@ Each routed request writes one `route_decision` JSON line to `router.log`:
 | `conversationKey`, `taskKey` | Pseudonymous session/task identifiers for replay and correlation |
 | `session` | A 16-hex hash of the Claude Code session uuid, taken from the `x-claude-code-session-id` header or `metadata.user_id`. `null` when the client sends neither. The uuid and device id are never logged; the status line uses this to show one terminal's activity |
 | `capabilityKinds`, `hardCapability`, `media` | Which benchmark/capability rules fired, whether any of them blocks de-escalation, and which media block kinds were actually present (`video`, `image`) |
-| `deescalationOutcome` | Probe, relapse, relapse-pending, blocked-window, or capability-block outcome |
+| `deescalationOutcome` | Probe, relapse, relapse-pending, blocked-window, stabilizing-window (`recovery_stabilizing`), probation, or capability-block outcome for this request |
 | `deescalationCheckpoint` | Which checkpoint opened this review: `user`, `tool_window`, `request_window`, `idle_window`, `latency_window` (only when enabled), `manual`, or `null` |
+| `deescalationEntryClean`, `deescalationBlockers`, `deescalationHealth` | Whether the recent window passed the strict entry gate, the exact blockers if it did not, and the `clean`/`serious`/`soft` evaluation used during probes and probation |
+| `deescalationChronic`, `deescalationCleanStreak`, `deescalationRequiredCleanCheckpoints` | Whether the task is chronic, its current consecutive clean-checkpoint streak, and how many it needs before the next probe |
 | `kimiRequests`, `requiredKimiRequests` | Kimi requests served in the current residency, and the residency still required before a probe |
+| `attempts`, `probeSuccesses`, `relapseStreak`, `availabilityFailures` | Recovery-attempt budget, successful probe count, soft-failure confirmation streak, and consecutive availability failures |
+| `probation`, `probationClean`, `probationReady` | Whether the task is in post-probe probation, how many consecutive clean requests it has, and whether the current request can close probation if it succeeds |
 | `latencyPressure`, `kimiTps`, `deepseekTps` | Whether the optional latency clock is currently under pressure, and the smoothed provider tokens/second baselines |
 
-Each failed or successful DeepSeek probe also writes a `deescalation_probe_outcome` line with `outcome`, `httpStatus`, `errorKind`, `failureClass`, `attempts`, `requiredKimiRequests`, `availabilityFailures`, `relapseStreak`, and any blocking evidence, so probe failures are attributable without recording response bodies.
+Each failed or successful DeepSeek probe and each probation request also writes a `deescalation_probe_outcome` line with `outcome`, `httpStatus`, `errorKind`, `failureClass`, `attempts`, `probeSuccesses`, `requiredKimiRequests`, `availabilityFailures`, `relapseStreak`, `probation`, `probationClean`, `requiredProbationRequests`, `entryClean`, `health`, and any blocking evidence, so probe and probation failures are attributable without recording response bodies.
 
 Each completed request writes a `request_complete` line with `genMs` (duration minus TTFB), `tps` (output tokens per generation second), `switchPrefillPenaltyMs` (TTFB above the target provider's own baseline after a switch), and `probeFailureClass` when a probe failed. These are the inputs used by the optional latency checkpoint and remain numeric metadata only.
 
@@ -118,8 +125,8 @@ Files are named `requests-YYYY-MM-DD[-n].jsonl`, created with owner-only permiss
 
 ```json
 {
-  "current": "1.6.2",
-  "latest": "v1.6.2",
+  "current": "1.6.3",
+  "latest": "v1.6.3",
   "status": "current",
   "updateAvailable": false,
   "checkedAt": "2026-11-26T13:50:00.000Z",
@@ -147,7 +154,7 @@ The router checks the public GitHub `releases/latest` endpoint of its own reposi
 }
 ```
 
-It prints `router v1.6.2 · latest v1.6.2` dimmed, `router v1.6.2 · v1.6.3 available` in amber when an upgrade exists, and `router v1.6.2 · update installed, restart to update` in amber when the deployed `version.mjs` is newer than the running process. With automatic updates on, an upgrade notice ends with `· auto-update on`, `· auto-update running`, or `· auto-update failed`. It prints nothing when the router has never written a version cache.
+It prints `router v1.6.3 · latest v1.6.3` dimmed, `router v1.6.3 · v1.6.4 available` in amber when an upgrade exists, and `router v1.6.3 · update installed, restart to update` in amber when the deployed `version.mjs` is newer than the running process. With automatic updates on, an upgrade notice ends with `· auto-update on`, `· auto-update running`, or `· auto-update failed`. It prints nothing when the router has never written a version cache.
 
 The render reads only local files, so it is safe on every status line refresh. When the cached check is older than ten minutes, it starts a detached `--refresh` child that performs one GitHub lookup and updates the cache; a stamp file limits the whole machine to one attempt every two minutes, so several Claude Code windows share a single refresh. The child is silent on failure. Mods such as the usage probe run in a sandbox without `fetch`, `process`, or filesystem access, which is why version visibility uses the status line rather than the turn footer.
 

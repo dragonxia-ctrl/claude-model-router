@@ -19,10 +19,11 @@ Suites:
 | `decision-engine.test.mjs` | Sticky history, semantic cache, confidence, fallback |
 | `deescalation.test.mjs` | Checkpoints, clean recovery, probe success/failure, availability vs invalid-request failures, relapse, backoff, hard locks |
 | `deescalation-correctness.test.mjs` | Per-task state isolation, relapse confirmation, failure-rate denominator, probe failure classes, manual de-escalation |
+| `probation-recovery.test.mjs` | Post-probe probation, consecutive clean requests, attempt preservation and backoff escalation, chronic clean-checkpoint streak, fault-injected 4xx/5xx/timeout/connection/stream probe failures |
 | `latency.test.mjs` | TTFB-adjusted tokens/second, provider EMA, pressure hysteresis, switch penalty, optional latency checkpoints, cooldown |
 | `config-store.test.mjs` | Validation, reload, restart-required detection |
-| `handler.test.mjs` | Auth, HTTP routes, preview, model rewrite, streaming, sticky/probe outcome integration |
-| `telemetry.test.mjs` | Health endpoints, real usage, Prometheus, JSONL retention and pseudonymization |
+| `handler.test.mjs` | Auth, HTTP routes, preview, model rewrite, streaming, sticky/probe outcome integration, blocked-checkpoint blocker logging |
+| `telemetry.test.mjs` | Health endpoints, real usage, Prometheus (including checkpoint and probation metrics), JSONL retention and pseudonymization |
 | `install.test.mjs` | Settings merge, backup/manifest, rollback, uninstall |
 | `cli.test.mjs` | Dry-run-by-default, token-helper isolation, and safety help |
 | `doctor.test.mjs` | Healthy deployment checks and stale helper detection |
