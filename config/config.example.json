@@ -26,6 +26,7 @@
       "enabled": true,
       "minKimiRequests": 4,
       "probeRequests": 2,
+      "probationRequests": 4,
       "maxAttempts": 3,
       "maxBackoffRequests": 16,
       "windowToolCalls": 12,
@@ -37,6 +38,10 @@
       "minFailureDenominator": 10,
       "relapseConfirmations": 2,
       "maxMutationRepeats": 2,
+      "chronicFailureThreshold": 6,
+      "chronicRepeatedErrorGroups": 2,
+      "chronicConsecutiveFailures": 3,
+      "chronicCleanCheckpoints": 2,
       "latencyCheckpoint": {
         "enabled": false,
         "enterRatio": 0.6,

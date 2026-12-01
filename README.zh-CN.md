@@ -12,7 +12,7 @@
 >
 > 本项目是独立的社区项目，与 Anthropic、DeepSeek、Moonshot AI（月之暗面）均无任何隶属关系，也未获得其官方背书。Claude Code 是 Anthropic 的产品。
 
-**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v1.6.2**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
+**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v1.6.3**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
 
 ---
 
@@ -151,7 +151,7 @@ Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对
 6. 按目标供应商清理 thinking 内容：移除 redacted 块和跨供应商签名，并为每个 DeepSeek assistant 回合补齐 thinking 块。
 7. 使用对应供应商的 API key 转发请求。
 8. 响应状态码、Content-Type、SSE 数据块和重试头原样传回。
-9. 结构化日志记录解析后的供应商与模型、客户端请求的模型名、原因、来源、是否流式、进展统计、会话/任务键、16 位会话标记、能力/媒体类型、降档检查点与结果以及 Kimi 驻留计数；探针尝试另写 `deescalation_probe_outcome`。不记录提示词、会话 UUID 和 API key。
+9. 结构化日志记录解析后的供应商与模型、客户端请求的模型名、原因、来源、是否流式、进展统计、会话/任务键、16 位会话标记、能力/媒体类型、降档检查点与结果、进入窗口的阻断原因与健康评估、试用期/尝试计数以及 Kimi 驻留计数；探针与试用期尝试另写 `deescalation_probe_outcome`。不记录提示词、会话 UUID 和 API key。
 
 ### 路由原则
 
@@ -166,7 +166,7 @@ Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对
 | 前沿数学、复杂视觉推理 | Kimi 有优势 | Kimi |
 | 视频媒体块 | 只有 Kimi 能处理视频 | Kimi（硬能力，不自动降级） |
 
-Kimi 不再永久粘滞。默认完成 4 次 Kimi 请求后，如果近期执行窗口干净且到达检查点，会发起 2 次 DeepSeek 探针请求；检查点是新用户消息，或长回合内每 12 次新工具调用、每 6 次 Kimi 请求、每 5 分钟（以先到者为准）的中途复查，因此单个长回合不再无限期锁定 Kimi。出现新失败则回到 Kimi，并采用有上限的指数退避；连续 3 次探针失败后，会在超过 16 次 Kimi 请求后的第一个干净检查点重新尝试，而不是永久锁定。只有真正的视频媒体块不会自动降级；文本里提到视频不算能力要求，非流式的辅助调用保持默认供应商。显式模型选择始终优先。`claude-router state` 和 `claude-router deescalate` 可以查看当前驻留状态并手动安排恢复检查点。
+Kimi 不再永久粘滞。默认完成 4 次 Kimi 请求后，如果近期执行窗口干净且到达检查点，会发起 2 次 DeepSeek 探针请求；探针成功后进入 4 次请求的试用期，只有连续干净的主请求才会把任务标记为已恢复，避免 HTTP 可达就立刻造成 Kimi → DeepSeek → Kimi 脉冲。检查点是新用户消息，或长回合内每 12 次新工具调用、每 6 次 Kimi 请求、每 5 分钟（以先到者为准）的中途复查，因此单个长回合不再无限期锁定 Kimi。出现新失败则回到 Kimi，并采用有上限的指数退避；试用期失败和之后的回退都会继承尝试计数，连续 3 次探针失败后，会在超过 16 次 Kimi 请求后的第一个干净检查点重新尝试，而不是永久锁定。慢性不稳定任务需要连续多个干净检查点才能再次探针。只有真正的视频媒体块不会自动降级；文本里提到视频不算能力要求，非流式的辅助调用保持默认供应商。显式模型选择始终优先。`claude-router state` 和 `claude-router deescalate` 可以查看当前驻留状态并手动安排恢复检查点。
 
 完整规则、可调参数和开源设计参考见 [docs/routing-policy.md](docs/routing-policy.md)。
 
@@ -401,6 +401,7 @@ node bin/claude-router.mjs verify
       "enabled": true,
       "minKimiRequests": 4,
       "probeRequests": 2,
+      "probationRequests": 4,
       "maxAttempts": 3,
       "maxBackoffRequests": 16,
       "windowToolCalls": 12,
@@ -409,6 +410,10 @@ node bin/claude-router.mjs verify
       "retryAfterExhaustedRequests": 16,
       "minFailureDenominator": 10,
       "relapseConfirmations": 2,
+      "chronicFailureThreshold": 6,
+      "chronicRepeatedErrorGroups": 2,
+      "chronicConsecutiveFailures": 3,
+      "chronicCleanCheckpoints": 2,
       "latencyCheckpoint": {
         "enabled": false
       }
@@ -543,12 +548,12 @@ claude-router update --auto        # 查看开关、最近一次尝试及其错�
 }
 ```
 
-它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.2 · latest v1.6.2`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/Kimi（琥珀色）流量，以及下面同样的版本状态。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
+它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/Kimi（琥珀色）流量，以及下面同样的版本状态。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
 
 状态栏的渲染路径只读本地文件，显示规则：
 
-- 运行版本已是最新时，暗色显示 `router v1.6.2 · latest v1.6.2`。
-- 有新版本时，琥珀色显示 `router v1.6.2 · v1.6.3 available`；开启自动更新后追加 `· auto-update on`、`· auto-update running` 或 `· auto-update failed`。
+- 运行版本已是最新时，暗色显示 `router v1.6.3 · latest v1.6.3`。
+- 有新版本时，琥珀色显示 `router v1.6.3 · v1.6.4 available`；开启自动更新后追加 `· auto-update on`、`· auto-update running` 或 `· auto-update failed`。
 - 部署的 `version.mjs` 比运行进程更新时，琥珀色显示 `router v1.3.0 · update installed, restart to update`。
 
 当缓存的检查结果超过十分钟时，脚本会启动一个带节流的独立 `--refresh` 子进程向 GitHub 查询一次并更新缓存；因此即使 router 从未重启，新版本也会及时显示。失败时静默，多个 Claude Code 窗口共用一个刷新名额。不使用供应商 token；router 从未上报版本时不输出任何内容。在 Claude Code 之外，`claude-router version` 会打印相同的版本信息和自动更新开关。

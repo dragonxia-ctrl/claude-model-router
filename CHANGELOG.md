@@ -10,6 +10,28 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 - README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.
 
+## [1.6.3] - 2026-12-01
+
+De-escalation probation release. Existing configuration keys keep their defaults; the new keys have defaults of their own, so no migration is required.
+
+### Fixed
+
+- **A successful probe enters probation instead of declaring recovery.** The previous implementation set `recovered` after `probeRequests` HTTP successes and immediately reset `attempts`. In the deployed log after the 1.6.2 restart and through 2026-12-01T10:10Z, 23 probes succeeded; 12 were later followed by `relapse_pending` and 4 by `relapse`, sometimes seconds after `probe_succeeded`. DeepSeek now must pass `probationRequests` (default `4`) consecutive clean main requests, using the ordinary recovery window and `minRecentToolCalls` evidence. Serious evidence relapses immediately; soft evidence uses `relapseConfirmations`; a failed upstream probation request breaks the streak without consuming a quality attempt. Only a clean probation pass sets `recovered` and clears `attempts`.
+- **Repeated recovery/relapse cycles now inherit exponential backoff.** `probe_succeeded` no longer clears `attempts`; failed probation and later relapses advance it. In the historical replay, the two tasks that produced four relapses would have required 16 Kimi requests after the second failure instead of repeating the 8-request cycle.
+- **Chronic tasks need consecutive clean checkpoints.** Tasks with cumulative failure evidence (`chronicFailureThreshold`, `chronicRepeatedErrorGroups`, or `chronicConsecutiveFailures`) must pass `chronicCleanCheckpoints` (default `2`) consecutive clean recovery checkpoints before a probe. The first clean review reports `recovery_stabilizing`; a dirty review resets the streak. Ordinary tasks still probe on the first clean checkpoint.
+
+### Changed
+
+- `route_decision` now logs `deescalationEntryClean`, `deescalationBlockers`, `deescalationHealth`, `deescalationChronic`, `deescalationCleanStreak`, `deescalationRequiredCleanCheckpoints`, `attempts`, `probeSuccesses`, `relapseStreak`, `availabilityFailures`, `probation`, `probationClean`, and `probationReady`, so a blocked recovery window and the probation phase no longer require inference from later events.
+- `deescalation_probe_outcome` adds `probeSuccesses`, `probation`, `probationClean`, `requiredProbationRequests`, `entryClean`, and `health`; `recovery_blocked` transitions now carry the exact blockers.
+- New Prometheus families: `claude_router_checkpoints_total{kind,outcome}`, `claude_router_checkpoint_evaluations_total{kind,result}`, and `claude_router_probation_total{outcome}`. `claude_router_relapses_total` includes `probation_relapsed`.
+- `routing.deescalation` accepts `probationRequests`, `chronicFailureThreshold`, `chronicRepeatedErrorGroups`, `chronicConsecutiveFailures`, and `chronicCleanCheckpoints`. `config/config.example.json`, the READMEs, and the routing/observability docs document the new keys. The latency checkpoint remains opt-in and disabled by default.
+
+### Evidence
+
+- `npm test`: 173 tests, 0 failures, including fault-injected 400/429/5xx/timeout/connection/stream probe failures and a chronic-checkpoint integration test.
+- Historical replay of the deployed log after the 1.6.2 restart, cut at 2026-12-01T10:10Z (23 successful probes, joined to their task by `requestId`, with `relapse_pending` requiring two consecutive pending reviews and a new `probe_started` ending the window): a four-request probation would have failed 3 probes that immediately relapsed (both `bc99a3d5` cycles and the second `a4b081d4` cycle), passed 16 clean recoveries, and left 4 probes without enough subsequent requests to judge. The first `a4b081d4` recovery passed after four clean requests and relapsed only after eleven more, which is a legitimate stable window rather than a false recovery. The live log has grown since the cutoff; the same replay rule is reproducible against a log snapshot.
+
 ## [1.6.2] - 2026-11-27
 
 De-escalation correctness release. Existing configuration keys keep their defaults (new keys have defaults of their own); the correctness fixes below apply immediately, and the latency checkpoint is opt-in.

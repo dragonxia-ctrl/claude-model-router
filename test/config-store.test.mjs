@@ -131,6 +131,38 @@ test('relapse confirmation and the latency checkpoint are validated and merged',
   assert.throws(() => loadConfig(file), /relapseConfirmations/);
 });
 
+test('probation and chronic recovery thresholds are validated and merged', t => {
+  const file = fixture(t);
+  const next = valid();
+  next.routing = {
+    deescalation: {
+      probationRequests: 6,
+      chronicFailureThreshold: 8,
+      chronicRepeatedErrorGroups: 3,
+      chronicConsecutiveFailures: 4,
+      chronicCleanCheckpoints: 3,
+    },
+  };
+  fs.writeFileSync(file, JSON.stringify(next));
+  const merged = deescalationSettings(loadConfig(file));
+  assert.equal(merged.probationRequests, 6);
+  assert.equal(merged.chronicCleanCheckpoints, 3);
+
+  next.routing.deescalation.probationRequests = 0;
+  fs.writeFileSync(file, JSON.stringify(next));
+  assert.throws(() => loadConfig(file), /probationRequests/);
+
+  next.routing.deescalation.probationRequests = 4;
+  next.routing.deescalation.chronicCleanCheckpoints = 0;
+  fs.writeFileSync(file, JSON.stringify(next));
+  assert.throws(() => loadConfig(file), /chronicCleanCheckpoints/);
+
+  next.routing.deescalation.chronicCleanCheckpoints = 2;
+  next.routing.deescalation.chronicFailureThreshold = 0;
+  fs.writeFileSync(file, JSON.stringify(next));
+  assert.throws(() => loadConfig(file), /chronicFailureThreshold/);
+});
+
 test('missing providers and short tokens are rejected', t => {
   const file = fixture(t);
   fs.writeFileSync(file, JSON.stringify({ router: { port: 17861, token: 'a'.repeat(64) }, providers: {} }));

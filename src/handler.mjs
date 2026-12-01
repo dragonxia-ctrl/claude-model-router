@@ -122,7 +122,7 @@ export function createHandler(configSource, options = {}) {
       // Claude model id); it is replaced with the provider model below.
       const requestedModel = typeof body.model === 'string' ? body.model : null;
       const isPreview = pathname === '/v1/router/preview';
-      const { decision, previousProvider, config, state, transition, checkpoint } = await engine.resolve(body, {
+      const { decision, previousProvider, config, state, transition, checkpoint, audit } = await engine.resolve(body, {
         semantic: pathname === '/v1/messages' || isPreview,
         session,
       });
@@ -142,6 +142,7 @@ export function createHandler(configSource, options = {}) {
         engine.remember(decision, state);
       }
       body.model = provider.model;
+      const blockers = transition?.blockers ?? audit?.entryBlockers ?? null;
       const route = {
         selectedProvider: provider.name,
         source: decision.source,
@@ -150,6 +151,22 @@ export function createHandler(configSource, options = {}) {
         deescalationOutcome: pathname === '/v1/messages' ? transition?.outcome || null : null,
         deescalationFailureClass: transition?.failureClass || null,
         deescalationCheckpoint: checkpoint || null,
+        // Keep the checkpoint's own outcome separate from the observed probe
+        // outcome that replaces `deescalationOutcome` after the response.
+        deescalationCheckpointOutcome: pathname === '/v1/messages' ? transition?.outcome || null : null,
+        deescalationEntryClean: audit?.entryClean ?? null,
+        deescalationBlockers: blockers,
+        deescalationHealth: audit?.health ?? null,
+        deescalationChronic: audit?.chronic ?? null,
+        deescalationCleanStreak: audit?.cleanStreak ?? state?.cleanStreak ?? null,
+        deescalationRequiredCleanCheckpoints: audit?.requiredCleanCheckpoints ?? null,
+        attempts: state?.attempts ?? null,
+        probeSuccesses: state?.probeSuccesses ?? null,
+        relapseStreak: state?.relapseStreak ?? null,
+        availabilityFailures: state?.availabilityFailures ?? null,
+        probation: state?.probation === true,
+        probationClean: state?.probationClean ?? 0,
+        probationReady: state?.probationReady === true,
       };
       res.setHeader('x-router-provider', provider.name);
       res.setHeader('x-router-source', decision.source);
@@ -166,8 +183,21 @@ export function createHandler(configSource, options = {}) {
         media: decision.media || null,
         deescalationOutcome: transition?.outcome || null,
         deescalationCheckpoint: checkpoint || null,
+        deescalationEntryClean: audit?.entryClean ?? null,
+        deescalationBlockers: blockers,
+        deescalationHealth: audit?.health ?? null,
+        deescalationChronic: audit?.chronic ?? null,
+        deescalationCleanStreak: audit?.cleanStreak ?? state?.cleanStreak ?? null,
+        deescalationRequiredCleanCheckpoints: audit?.requiredCleanCheckpoints ?? null,
         kimiRequests: state?.kimiRequests ?? null,
         requiredKimiRequests: state?.requiredKimiRequests ?? null,
+        attempts: state?.attempts ?? null,
+        probeSuccesses: state?.probeSuccesses ?? null,
+        relapseStreak: state?.relapseStreak ?? null,
+        availabilityFailures: state?.availabilityFailures ?? null,
+        probation: state?.probation === true,
+        probationClean: state?.probationClean ?? 0,
+        probationReady: state?.probationReady === true,
         latencyPressure: latency.pressure,
         kimiTps: latency.kimiTps,
         deepseekTps: latency.deepseekTps,

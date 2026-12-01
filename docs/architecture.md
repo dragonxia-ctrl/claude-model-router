@@ -89,7 +89,7 @@ Resolution order:
 4. semantic triage for eligible unclassified tasks;
 5. DeepSeek fallback.
 
-`src/deescalation.mjs` defines recovery gates, probe failure classes, relapse confirmation, and capped exponential backoff. `src/progress.mjs` supplies a recent tool-activity window separate from cumulative escalation statistics. Probe outcomes are committed only after upstream completion: failed DeepSeek probes return to Kimi with a class-specific response (availability failures do not consume the quality attempt budget), while enough successful probes establish a recovered DeepSeek state. `src/latency.mjs` keeps process-wide per-provider generation-speed and TTFB baselines; it only influences routing when the optional latency checkpoint is enabled. Hard capability requirements and explicit selections take precedence. Preview and token counting do not commit state.
+`src/deescalation.mjs` defines recovery gates, probe failure classes, probation, relapse confirmation, and capped exponential backoff. `src/progress.mjs` supplies a recent tool-activity window separate from cumulative escalation statistics. Probe outcomes are committed only after upstream completion: failed DeepSeek probes return to Kimi with a class-specific response (availability failures do not consume the quality attempt budget), while enough successful probes enter a post-probe probation window. Only `probationRequests` consecutive clean requests establish a recovered DeepSeek state and reset the attempt backoff; a failed probation or later relapse inherits the previous attempt count. Chronic tasks also need consecutive clean recovery checkpoints before probing. `src/latency.mjs` keeps process-wide per-provider generation-speed and TTFB baselines; it only influences routing when the optional latency checkpoint is enabled. Hard capability requirements and explicit selections take precedence. Preview and token counting do not commit state.
 
 ### Semantic triage
 
@@ -145,6 +145,8 @@ Non-secret runtime state lives beside the config: `router.log`, `version-cache.j
 | Semantic triage failure | DeepSeek fallback, structured fallback event |
 | Invalid hot reload | Keep prior active configuration |
 | DeepSeek recovery probe upstream failure | Return to Kimi and increase residency up to `maxBackoffRequests` |
+| DeepSeek probation failure | Return to Kimi; preserve `attempts` so the next backoff escalates |
+| DeepSeek probation upstream transport failure | Break the clean streak, keep probation, do not consume a quality attempt |
 | Version check offline or failed | Keep the last known release, record the attempt, and do not retry in a loop |
 | Auto-update install or verification failure | Roll back the deployment, record `failed`, and retry no sooner than one hour |
 | Status-line refresh failure | Silent; the local render and request path are unaffected |

@@ -24,6 +24,12 @@ export const DEESCALATION_DEFAULTS = Object.freeze({
   enabled: true,
   minKimiRequests: 4,
   probeRequests: 2,
+  // HTTP success proves reachability, not task quality. After the probe
+  // requests, keep DeepSeek in a probationary state for this many clean main
+  // requests before declaring the task recovered. HAProxy's `rise` and
+  // Kubernetes' `successThreshold` use the same "consecutive successes before
+  // reintroducing" pattern.
+  probationRequests: 4,
   maxAttempts: 3,
   maxBackoffRequests: 16,
   // Recovery is reviewed on several independent clocks. A clean task should not
@@ -45,6 +51,14 @@ export const DEESCALATION_DEFAULTS = Object.freeze({
   // verification, repeated error group) still relapses immediately.
   relapseConfirmations: 2,
   maxMutationRepeats: 2,
+  // A task with substantial cumulative failure evidence must show more than
+  // one briefly-clean window before another probe. This is the same
+  // anti-flapping idea as Alertmanager's `for` duration and HAProxy's `rise`:
+  // a single quiet sample is not proof that an unstable task has recovered.
+  chronicFailureThreshold: 6,
+  chronicRepeatedErrorGroups: 2,
+  chronicConsecutiveFailures: 3,
+  chronicCleanCheckpoints: 2,
   latencyCheckpoint: LATENCY_CHECKPOINT_DEFAULTS,
 });
 
@@ -101,6 +115,19 @@ export function evaluateRecovery(recovery, settings = DEESCALATION_DEFAULTS) {
   // relapses immediately. A clean result has neither.
   const soft = !serious && blockers.length > 0;
   return { clean: blockers.length === 0, blockers, serious, soft };
+}
+
+/**
+ * Cumulative statistics still justify escalation, but they also tell us when a
+ * task is likely to flap. Such a task needs several consecutive clean recovery
+ * checkpoints, not one short quiet window. Ordinary tasks keep the previous
+ * one-clean-checkpoint behaviour.
+ */
+export function chronicRecoveryTask(stats, settings = DEESCALATION_DEFAULTS) {
+  if (!stats) return false;
+  return (stats.failedResults || 0) >= (settings.chronicFailureThreshold ?? 6)
+    || (stats.repeatedErrorGroups || 0) >= (settings.chronicRepeatedErrorGroups ?? 2)
+    || (stats.maxConsecutiveFailures || 0) >= (settings.chronicConsecutiveFailures ?? 3);
 }
 
 /**

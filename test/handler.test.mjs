@@ -182,11 +182,82 @@ test('route_decision log carries audit keys and de-escalation outcome', async t 
   assert.equal(decision.hardCapability, false);
   assert.deepEqual(decision.capabilityKinds, []);
   assert.equal(decision.deescalationCheckpoint, null);
+  assert.equal(decision.deescalationEntryClean, null);
+  assert.equal(decision.deescalationBlockers, null);
+  assert.equal(decision.deescalationHealth, null);
+  assert.equal(decision.deescalationChronic, null);
+  assert.equal(decision.deescalationCleanStreak, 0);
+  assert.equal(decision.deescalationRequiredCleanCheckpoints, null);
+  assert.equal(decision.attempts, 0);
+  assert.equal(decision.probeSuccesses, 0);
+  assert.equal(decision.relapseStreak, 0);
+  assert.equal(decision.availabilityFailures, 0);
+  assert.equal(decision.probation, false);
+  assert.equal(decision.probationClean, 0);
+  assert.equal(decision.probationReady, false);
   assert.equal(decision.kimiRequests, 0);
   assert.equal(decision.requiredKimiRequests, 0);
   assert.equal(decision.latencyPressure, false);
   assert.equal(decision.kimiTps, null);
   assert.equal(decision.deepseekTps, null);
+});
+
+test('a blocked recovery checkpoint logs its exact blockers', async t => {
+  const calls = [];
+  const deepseek = await mockProvider('deepseek', calls);
+  const kimi = await mockProvider('kimi', calls);
+  const config = {
+    router: { token: 'local-test-token' },
+    routing: {
+      semanticTriage: false,
+      deescalation: {
+        minKimiRequests: 1, probeRequests: 1, probationRequests: 1,
+        windowRequests: 1, windowToolCalls: 100, windowMs: 600_000,
+        minRecentToolCalls: 0,
+      },
+    },
+    providers: {
+      deepseek: { baseUrl: deepseek.url, model: 'deepseek-flash', apiKey: 'ds-secret' },
+      kimi: { baseUrl: kimi.url, model: 'kimi-k3.1-pro', apiKey: 'kimi-secret' },
+    },
+  };
+  const router = http.createServer(createHandler(config));
+  const port = await listen(router);
+  t.after(async () => { await close(router); await close(deepseek.server); await close(kimi.server); });
+  const post = messages => fetch(`http://127.0.0.1:${port}/v1/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer local-test-token', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'auto', stream: true, messages }),
+  });
+  const task = [{ role: 'user', content: '自主完成一个端到端完整项目' }];
+  let response = await post(task);
+  assert.equal(response.headers.get('x-router-provider'), 'kimi');
+  await response.text();
+
+  const dirty = [
+    ...task,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'read-1', name: 'Read', input: { file_path: 'a.js' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'read-1', content: 'permission denied', is_error: true }] },
+  ];
+  const lines = [];
+  const original = console.log;
+  console.log = (...args) => { lines.push(args.map(String).join(' ')); };
+  try {
+    response = await post(dirty);
+    assert.equal(response.headers.get('x-router-provider'), 'kimi');
+    await response.text();
+  } finally {
+    console.log = original;
+  }
+  const decision = lines.map(line => { try { return JSON.parse(line); } catch { return null; } })
+    .find(entry => entry?.event === 'route_decision');
+  assert.ok(decision, 'route_decision line was logged');
+  assert.equal(decision.deescalationOutcome, 'recovery_blocked');
+  assert.equal(decision.deescalationCheckpoint, 'request_window');
+  assert.equal(decision.deescalationEntryClean, false);
+  assert.ok(decision.deescalationBlockers.some(blocker => /trailing tool failures/.test(blocker)));
+  assert.equal(decision.deescalationHealth.clean, false);
+  assert.equal(decision.deescalationHealth.soft, true);
 });
 
 test('preview is side-effect free and sticky routing avoids repeated triage', async t => {
@@ -248,7 +319,7 @@ test('authenticated state and deescalate endpoints provide an operator exit', as
     routing: {
       semanticTriage: false,
       deescalation: {
-        minKimiRequests: 1, probeRequests: 1, minRecentToolCalls: 0,
+        minKimiRequests: 1, probeRequests: 1, probationRequests: 1, minRecentToolCalls: 0,
         windowRequests: 100, windowMs: 600_000,
       },
     },
@@ -287,6 +358,13 @@ test('authenticated state and deescalate endpoints provide an operator exit', as
   });
   assert.equal(response.headers.get('x-router-provider'), 'deepseek');
   assert.equal(response.headers.get('x-router-source'), 'deescalation_probe');
+  await response.text();
+
+  // A probe only opens probation; the next clean request completes it.
+  response = await fetch(`${url}/v1/messages`, {
+    method: 'POST', headers: auth, body: JSON.stringify({ model: 'auto', stream: true, messages }),
+  });
+  assert.equal(response.headers.get('x-router-source'), 'probation');
   await response.text();
   state = await (await fetch(`${url}/v1/router/state`, { headers: auth })).json();
   assert.equal(state.states[0].recovered, true);

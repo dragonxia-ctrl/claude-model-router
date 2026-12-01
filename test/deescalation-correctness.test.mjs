@@ -11,6 +11,7 @@ function config(policy = {}) {
       deescalation: {
         minKimiRequests: 1,
         probeRequests: 1,
+        probationRequests: 1,
         maxAttempts: 2,
         maxBackoffRequests: 8,
         minRecentToolCalls: 0,

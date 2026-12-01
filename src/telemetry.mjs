@@ -219,8 +219,26 @@ export function createTelemetry(options = {}) {
       if (record.route.deescalationOutcome) {
         inc('claude_router_deescalation_total', { outcome: record.route.deescalationOutcome });
         if (record.route.deescalationOutcome === 'relapse'
-          || record.route.deescalationOutcome === 'probe_relapsed') {
+          || record.route.deescalationOutcome === 'probe_relapsed'
+          || record.route.deescalationOutcome === 'probation_relapsed') {
           inc('claude_router_relapses_total', { outcome: record.route.deescalationOutcome });
+        }
+        if (record.route.deescalationOutcome === 'probation'
+          || record.route.deescalationOutcome.startsWith('probation_')) {
+          inc('claude_router_probation_total', { outcome: record.route.deescalationOutcome });
+        }
+      }
+      if (record.route.deescalationCheckpoint) {
+        const kind = record.route.deescalationCheckpoint;
+        // The checkpoint outcome is the pre-request transition; the probe
+        // outcome that arrives after the response must not rewrite it.
+        const checkpointOutcome = record.route.deescalationCheckpointOutcome
+          || record.route.deescalationOutcome || 'none';
+        inc('claude_router_checkpoints_total', { kind, outcome: checkpointOutcome });
+        if (record.route.deescalationEntryClean === true) {
+          inc('claude_router_checkpoint_evaluations_total', { kind, result: 'clean' });
+        } else if (record.route.deescalationEntryClean === false) {
+          inc('claude_router_checkpoint_evaluations_total', { kind, result: 'blocked' });
         }
       }
       if (record.route.previousProvider && record.route.previousProvider !== record.route.selectedProvider) {

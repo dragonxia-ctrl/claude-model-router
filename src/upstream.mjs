@@ -47,15 +47,23 @@ export async function forward({
         ...route,
         deescalationOutcome: observed.outcome,
         deescalationFailureClass: observed.failureClass || null,
+        deescalationBlockers: observed.blockers ?? route.deescalationBlockers ?? null,
+        probation: observed.probation ?? route.probation ?? null,
       };
       console.log(JSON.stringify({
         event: 'deescalation_probe_outcome', time: new Date().toISOString(), requestId,
         provider: provider.name, outcome: observed.outcome, httpStatus: status || null,
         errorKind: failureKind, failureClass: observed.failureClass ?? null,
         attempts: observed.attempts ?? null,
+        probeSuccesses: observed.probeSuccesses ?? null,
         requiredKimiRequests: observed.requiredKimiRequests ?? null,
         availabilityFailures: observed.availabilityFailures ?? null,
-        relapseStreak: observed.streak ?? null,
+        relapseStreak: observed.relapseStreak ?? observed.streak ?? null,
+        probation: observed.probation ?? null,
+        probationClean: observed.probationClean ?? null,
+        requiredProbationRequests: observed.requiredProbationRequests ?? null,
+        entryClean: observed.entryClean ?? null,
+        health: observed.health ?? null,
         blockers: observed.blockers ?? null,
       }));
     }

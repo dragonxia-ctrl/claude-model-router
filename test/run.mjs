@@ -8,6 +8,7 @@ import './auto-update.test.mjs';
 import './router-update.test.mjs';
 import './deescalation.test.mjs';
 import './deescalation-correctness.test.mjs';
+import './probation-recovery.test.mjs';
 import './latency.test.mjs';
 import './config-store.test.mjs';
 import './handler.test.mjs';

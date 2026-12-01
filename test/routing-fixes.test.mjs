@@ -119,7 +119,13 @@ test('C: a dirty window blocks the probe and retries 24 calls later', async () =
   assert.equal(r.decision.provider, 'kimi');
   assert.equal(r.transition?.outcome, 'recovery_blocked');
 
-  // 24 more clean calls: the next checkpoint probes.
+  // This task now has enough cumulative failures to be chronic: one clean
+  // window is not enough. The first checkpoint stabilizes; the second probes.
+  addWrites(24);
+  r = await run();
+  assert.equal(r.decision.provider, 'kimi');
+  assert.equal(r.transition?.outcome, 'recovery_stabilizing');
+
   addWrites(24);
   r = await run();
   assert.equal(r.decision.provider, 'deepseek');
