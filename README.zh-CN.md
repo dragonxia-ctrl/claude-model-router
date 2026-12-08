@@ -8,11 +8,11 @@
 
 一个本地、安全优先的 **Claude Code** 模型路由代理：默认使用 DeepSeek，只有在公开 benchmark 证据或任务执行信号明确表明 Kimi 更有优势时，才切换到 Kimi。
 
-> **项目状态：** 早期公开版本。目前**仅支持 DeepSeek 和 Kimi**。
+> **项目状态：** 早期公开版本。目前支持 **DeepSeek、MiniMax M4 和 Kimi**。
 >
 > 本项目是独立的社区项目，与 Anthropic、DeepSeek、Moonshot AI（月之暗面）均无任何隶属关系，也未获得其官方背书。Claude Code 是 Anthropic 的产品。
 
-**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v1.6.3**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
+**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v2.0.1**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
 
 ---
 
@@ -24,7 +24,7 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 - 真正的长程终端任务、需要多来源交叉验证的困难研究、前沿数学、复杂视觉推理和视频任务，可能更适合更强的模型；
 - 手动切换模型会打断工作流程，而且很容易忘记。
 
-本项目在 `127.0.0.1` 上启动一个轻量 HTTP 代理，位于 Claude Code 与模型供应商之间。Claude Code 只看到一个本地端点；代理为每个请求选择 DeepSeek 或 Kimi，再将响应流式传回，并处理跨供应商对话内容的兼容问题。
+本项目在 `127.0.0.1` 上启动一个轻量 HTTP 代理，位于 Claude Code 与模型供应商之间。Claude Code 只看到一个本地端点；代理为每个请求选择 DeepSeek、MiniMax 或 Kimi，再将响应流式传回，并处理跨供应商对话内容的兼容问题。
 
 **核心原则：** 只有在 Kimi 具有明确、可说明优势的任务类别中使用 Kimi，其余任务一律默认 DeepSeek。
 
@@ -70,7 +70,7 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 
 $$
 q_j(\mathrm{ctx}, r, \mathrm{out}) =
-\frac{(\mathrm{ctx}-r)\,m_j + r\,h_j + (\mathrm{ctx}-r)\,w_j + \mathrm{out}\,o_j}{10^6}
+\frac{(\mathrm{ctx}-r)\cdot m_j + r\cdot h_j + (\mathrm{ctx}-r)\cdot w_j + \mathrm{out}\cdot o_j}{10^6}
 $$
 
 $m_j$、$h_j$、$w_j$、$o_j$ 分别是输入未命中、缓存读取、缓存写入和输出价格，单位均为 USD/百万 token。只有响应中的 `cache_read_input_tokens` 才被视为热前缀；缓存未测量代表未知，而不是免费。
@@ -112,7 +112,7 @@ $r_k$ 的上界很重要：请求结束后，只有供应商实际报告为缓�
 冷切换在首个 token 之前支付一次性的缓存重建成本：
 
 $$
-P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\,(m_j + w_j)}{10^6}
+P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\cdot (m_j + w_j)}{10^6}
 $$
 
 ![一次性缓存重建代价](docs/model/assets/switch-penalty.svg)
@@ -144,7 +144,7 @@ $$
 $$
 \hat{\Delta} = \frac{1}{n}\sum_{i=1}^{n}\left(Y_i^{\mathrm{target}} - Y_i^{\mathrm{current}}\right),
 \qquad
-\hat{\Delta} - z_{1-\alpha}\,\mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
+\hat{\Delta} - z_{1-\alpha}\ \mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
 $$
 
 设不一致率（discordance）为 $d$、真实差值为 $\Delta$，正态近似给出：
@@ -152,7 +152,7 @@ $$
 $$
 \mathrm{SE} = \sqrt{\frac{d-\Delta^2}{n}},
 \qquad
-\operatorname{power}(n) = \Phi\!\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
+\mathrm{power}(n) = \Phi\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
 $$
 
 $$
