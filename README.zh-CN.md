@@ -58,74 +58,125 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 
 ---
 
-## 底层架构
+## 路由模型
 
-```mermaid
-flowchart TB
-    CC["Claude Code<br/>终端 · 桌面端 · IDE"]
+路由器不是质量预言机。本节描述**拟议的 v7 检查点—证据模型**：只使用观测证据，根据测得的缓存状态估计成本；只有成本模型与所有门控同时允许时才切换。
 
-    subgraph R["本地路由器 · 127.0.0.1:17861"]
-        PROXY["代理<br/>鉴权 · 改写 · 流式"]
-        CLS["分类器<br/>显式 · 文本 · 进展"]
-        DEC["决策引擎<br/>粘性驻留<br/>恢复探针"]
-        PROXY --> CLS --> DEC
-    end
+> **实现边界：** v2.0.0 实现的是[路由策略](docs/routing-policy.md#three-model-stage-routing-opt-in)中的阶段策略。下面的多请求成本、缓存 TTL 证据和外部配对验收工具，是通过可执行规格与 mock 验证的设计目标，不是已经落地的生产行为，也不是对真实模型质量收益的测量结论。
 
-    DS["DeepSeek<br/>api.deepseek.com<br/>默认"]
-    KM["Kimi<br/>api.moonshot.cn<br/>升级路由"]
-    TR["语义分流<br/>DeepSeek · 低开销"]
-    CFG[("config.json")]
+### 1. 单请求期望成本
 
-    CC <-->|"Anthropic Messages API · SSE"| PROXY
-    DEC -->|"默认 · 已恢复"| DS
-    DEC -->|"困难 · 卡住 · 强制"| KM
-    DEC -.->|"未分类任务"| TR
-    TR -.->|"供应商 · 置信度"| DEC
-    CFG -.->|"路由 · 密钥"| R
+对供应商 $j$，令上下文大小为 $\mathrm{ctx}$、观测到的缓存命中前缀为 $r$、输出大小为 $\mathrm{out}$：
 
-    classDef client fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b
-    classDef core fill:#ffffff,stroke:#94a3b8,color:#0f172a
-    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
-    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
-    classDef triage fill:#f8fafc,stroke:#60a5fa,color:#1e3a8a
-    classDef config fill:#f1f5f9,stroke:#94a3b8,color:#334155
-    class CC client
-    class PROXY,CLS,DEC core
-    class DS deepseek
-    class KM kimi
-    class TR triage
-    class CFG config
-    style R fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px,color:#0f172a
-```
+$$
+q_j(\mathrm{ctx}, r, \mathrm{out}) =
+\frac{(\mathrm{ctx}-r)\,m_j + r\,h_j + (\mathrm{ctx}-r)\,w_j + \mathrm{out}\,o_j}{10^6}
+$$
 
-Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；只有显式指定、命中基准文本规则，或观察到执行困难时才升级到 Kimi。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，分流失败则回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
+$m_j$、$h_j$、$w_j$、$o_j$ 分别是输入未命中、缓存读取、缓存写入和输出价格，单位均为 USD/百万 token。只有响应中的 `cache_read_input_tokens` 才被视为热前缀；缓存未测量代表未知，而不是免费。
 
-### 路由状态机
+![单请求成本分解](docs/model/assets/cost-components.svg)
 
-```mermaid
-flowchart TB
-    DS["DeepSeek<br/>默认 · 已恢复"]
-    KM["Kimi<br/>粘性驻留"]
-    PR["探针<br/>成功请求"]
-    PB["试用期<br/>连续干净请求"]
+以下为 2026-12-08 记录的公开标价，单位为 USD/百万 token：
 
-    DS -->|"Kimi 优势 / 复发"| KM
-    KM -->|"最低驻留 + 干净检查点<br/>（慢性任务 ×2）"| PR
-    PR -->|"探针完成"| PB
-    PB -->|"试用期通过"| DS
-    PR -->|"质量失败<br/>退避 8 → 16"| KM
-    PB -->|"质量失败<br/>退避 8 → 16"| KM
-    PR -.->|"可用性故障<br/>不消耗尝试"| KM
+| 供应商 | 输入未命中 $m_j$ | 缓存读取 $h_j$ | 缓存写入 $w_j$ | 输出 $o_j$ |
+| --- | ---: | ---: | ---: | ---: |
+| DeepSeek，闲时 | 0.15 | 0.003 | 0 | 0.60 |
+| MiniMax | 0.80 | 0.05 | 0 | 3.10 |
+| Kimi，5 分钟缓存 | 2.00 | 0.20 | 2.00 | 10.00 |
 
-    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
-    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
-    classDef trial fill:#f8fafc,stroke:#94a3b8,stroke-width:1.5px,color:#0f172a
-    class DS deepseek
-    class KM kimi
-    class PR,PB trial
-```
+DeepSeek 高峰时段的输入、缓存读取和输出价格翻倍。Kimi 的 1 小时缓存写入价格为 4.00 USD/百万 token。图中使用 100k 上下文、2k 输出和 DeepSeek 闲时价格，以突出缓存冷热的影响。
+
+### 2. 多请求成本与盈亏平衡
+
+对剩余 $N$ 个请求，若每个请求新增 $g$ 个上下文 token：
+
+$$
+S_j(N; r_0) = \sum_{k=0}^{N-1} q_j(\mathrm{ctx}_0 + kg,\ r_k,\ \mathrm{out}),
+\qquad
+r_0 = \text{观测到的热前缀},\quad
+r_k \le \mathrm{ctx}_0 + (k-1)g \ \ (k \ge 1)
+$$
+
+$r_k$ 的上界很重要：请求结束后，只有供应商实际报告为缓存命中的前缀才能复用。若上下文不增长，第二个请求可以读取第一个请求的完整上下文；新加入的上下文仍始终支付未命中和写入价格。
+
+![剩余请求数的盈亏平衡](docs/model/assets/break-even.svg)
+
+| 条件，100k 上下文、2k 输出 | 继续使用热 MiniMax（USD） | 切换到 DeepSeek（USD） | 决策 |
+| --- | ---: | ---: | --- |
+| DeepSeek 有热前缀，$N=1$ | 0.0112 | 0.0015 | 切换 |
+| DeepSeek 为冷缓存，$N=1$ | 0.0112 | 0.0162 | 保持 |
+| DeepSeek 为冷缓存，客户端声明 $N=2$ | 0.0224 | 0.0177 | 切换 |
+| 当前缓存未测量 | 未知 | — | 不做成本切换 |
+
+冷切换在首个 token 之前支付一次性的缓存重建成本：
+
+$$
+P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\,(m_j + w_j)}{10^6}
+$$
+
+![一次性缓存重建代价](docs/model/assets/switch-penalty.svg)
+
+### 3. 切换门控
+
+设滞回量为 $H$，成本驱动切换要求：
+
+$$
+\Delta C = S_{\mathrm{target}}(N) + H - S_{\mathrm{current}}(N) < 0.
+$$
+
+成本更低不是充分条件，以下每项门控都必须成立：
+
+| 门控 | 规则 |
+| --- | --- |
+| 缓存证据 | 当前模型的缓存命中前缀已测量；目标前缀只有在显式给出且仍处于 TTL 内时才视为热 |
+| 失败证据 | 目标模型没有匹配的、尚未解决的质量失败 |
+| 预算 | 请求预留量（上界）能放入任务与会话的剩余预算；切换代价只是决策量，不会重复扣费 |
+| 容量 | 前向切换次数和有界证据缓冲区均有余量；缓冲区耗尽时失败关闭 |
+| 能力 | 目标模型支持请求中的每一项硬要求 |
+
+预算预留刻意使用上界而非 $q_j$：即使缓存全部未命中也能保护预算。期望成本只决定切换是否值得尝试。
+
+### 4. 评测设计
+
+路由变更只能通过成对任务结果验收，不能用 token 数或单一聚合层级代替。对成对二值结果 $Y_i$：
+
+$$
+\hat{\Delta} = \frac{1}{n}\sum_{i=1}^{n}\left(Y_i^{\mathrm{target}} - Y_i^{\mathrm{current}}\right),
+\qquad
+\hat{\Delta} - z_{1-\alpha}\,\mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
+$$
+
+设不一致率（discordance）为 $d$、真实差值为 $\Delta$，正态近似给出：
+
+$$
+\mathrm{SE} = \sqrt{\frac{d-\Delta^2}{n}},
+\qquad
+\operatorname{power}(n) = \Phi\!\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
+$$
+
+$$
+n \approx (d-\Delta^2)\left(\frac{z_{1-\alpha}+z_{1-\beta}}{\Delta}\right)^2.
+$$
+
+这些功效曲线使用验收余量 $\delta_h=0$。若余量非零，应在功效和样本量公式中用 $\Delta-\delta_h$ 替换 $\Delta$。
+
+![成对验收检验的统计功效](docs/model/assets/power.svg)
+
+在 $d=0.30$、目标功效 $0.80$ 时：
+
+| 真实 $\Delta$ | 单侧 80% | 单侧 95% |
+| ---: | ---: | ---: |
+| 0.05 | 338 对 | 736 对 |
+| 0.10 | 83 对 | 180 对 |
+
+不存在通用的“最少 20 对”。所需样本量取决于效应大小、不一致率、置信水平和目标功效；某一分层若达不到要求，应报告 Evidence，而不是声称路由收益已成立。
+
+### 降级策略
 
 任务默认从 DeepSeek 开始；只有显式选择、基准证据或观察到执行困难时才升级到 Kimi。进入 Kimi 后是粘性的，直到满足最低驻留并出现干净的恢复检查点（慢性任务需要连续两个）才允许探针。探针成功只让 DeepSeek 进入试用期，而不是直接恢复；试用期需要连续多个干净的主请求，之后任务才算已恢复；也只有试用期通过才会清零恢复尝试计数。质量失败——无效的探针请求、严重证据或已确认的软证据——会带封顶指数退避回到 Kimi（默认 8，之后 16）；可用性故障不消耗恢复尝试。软证据需要跨两次评审确认（`relapse_pending`）才计为复发。
+
+Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；可以显式选择 Kimi 或 MiniMax，也可通过可选的三模型分阶段策略选择。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，任何分流失败都回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
 
 ### 核心组件
 

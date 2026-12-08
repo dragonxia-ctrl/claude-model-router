@@ -58,83 +58,125 @@ This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the 
 
 ---
 
-## Architecture
+## Routing model
 
-```mermaid
-flowchart TB
-    CC["Claude Code<br/>terminal · desktop · IDE"]
+The router is not a quality oracle. This section describes the **proposed v7 checkpoint-evidence model**: use only observed evidence, estimate cost from measured cache state, and switch only when the cost model and every gate agree.
 
-    subgraph R["Local router · 127.0.0.1:17861"]
-        PROXY["Proxy<br/>auth · rewrite · stream"]
-        CLS["Classifier<br/>explicit · text · progress"]
-        DEC["Decision engine<br/>sticky residency<br/>recovery probes"]
-        PROXY --> CLS --> DEC
-    end
+> **Implementation boundary:** v2.0.0 implements the stage policy documented in [Routing policy](docs/routing-policy.md#three-model-stage-routing-opt-in). Multi-request cost, cache-TTL evidence, and the external paired acceptance harness below are design targets validated with an executable specification and mocks, not production behavior or measured model-quality gains.
 
-    DS["DeepSeek<br/>api.deepseek.com<br/>default"]
-    KM["Kimi<br/>api.moonshot.cn<br/>escalation"]
-    TR["Semantic triage<br/>DeepSeek · low effort"]
-    CFG[("config.json")]
+### 1. Expected request cost
 
-    CC <-->|"Anthropic Messages API · SSE"| PROXY
-    DEC -->|"default · recovered"| DS
-    DEC -->|"hard · stuck · forced"| KM
-    DEC -.->|"unclassified task"| TR
-    TR -.->|"provider · confidence"| DEC
-    CFG -.->|"routing · keys"| R
+For provider $j$, context size $\mathrm{ctx}$, observed cache-read prefix $r$, and output size $\mathrm{out}$:
 
-    classDef client fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b
-    classDef core fill:#ffffff,stroke:#94a3b8,color:#0f172a
-    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
-    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
-    classDef triage fill:#f8fafc,stroke:#60a5fa,color:#1e3a8a
-    classDef config fill:#f1f5f9,stroke:#94a3b8,color:#334155
-    class CC client
-    class PROXY,CLS,DEC core
-    class DS deepseek
-    class KM kimi
-    class TR triage
-    class CFG config
-    style R fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px,color:#0f172a
-```
+$$
+q_j(\mathrm{ctx}, r, \mathrm{out}) =
+\frac{(\mathrm{ctx}-r)\,m_j + r\,h_j + (\mathrm{ctx}-r)\,w_j + \mathrm{out}\,o_j}{10^6}
+$$
 
-Claude Code sends Anthropic Messages requests only to the local router. The
-router authenticates each request, rewrites provider-bound blocks, and asks the
-classifier and decision engine which provider should serve it. DeepSeek is the
-default; Kimi is selected only by an explicit choice, a benchmark text rule, or
-observed execution difficulty. Tasks that no rule classifies may receive one
-low-effort triage call to DeepSeek, and any triage failure falls back to
-DeepSeek. The chosen provider's SSE stream returns through the proxy unchanged.
-Configuration supplies routing thresholds and provider credentials. Health,
-telemetry, the status line, and the updater are side channels; they are listed
-in the component tables below and do not sit on the request path.
+$m_j$ is the input-miss price, $h_j$ the cache-read price, $w_j$ the cache-write price, and $o_j$ the output price, all in USD per million tokens. A response's `cache_read_input_tokens` is the only prefix treated as warm; an unmeasured cache is unknown, not free.
 
-### Routing state machine
+![Cost components of one request](docs/model/assets/cost-components.svg)
 
-```mermaid
-flowchart TB
-    DS["DeepSeek<br/>default · recovered"]
-    KM["Kimi<br/>sticky residency"]
-    PR["Probe<br/>successful requests"]
-    PB["Probation<br/>consecutive clean requests"]
+List prices captured 2026-12-08, in USD per million tokens:
 
-    DS -->|"Kimi advantage / relapse"| KM
-    KM -->|"min residency + clean checkpoint<br/>(chronic: 2 checkpoints)"| PR
-    PR -->|"probe complete"| PB
-    PB -->|"probation passes"| DS
-    PR -->|"quality failure<br/>backoff 8 → 16"| KM
-    PB -->|"quality failure<br/>backoff 8 → 16"| KM
-    PR -.->|"availability failure<br/>no attempt consumed"| KM
+| Provider | Input miss $m_j$ | Cache read $h_j$ | Cache write $w_j$ | Output $o_j$ |
+| --- | ---: | ---: | ---: | ---: |
+| DeepSeek, off-peak | 0.15 | 0.003 | 0 | 0.60 |
+| MiniMax | 0.80 | 0.05 | 0 | 3.10 |
+| Kimi, 5-minute cache | 2.00 | 0.20 | 2.00 | 10.00 |
 
-    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
-    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
-    classDef trial fill:#f8fafc,stroke:#94a3b8,stroke-width:1.5px,color:#0f172a
-    class DS deepseek
-    class KM kimi
-    class PR,PB trial
-```
+DeepSeek peak hours double the input, cache-read, and output prices. Kimi's 1-hour cache write is USD 4.00/MTok. The figure uses 100k context, 2k output, and off-peak DeepSeek to make the cache-temperature effect visible.
+
+### 2. Multi-request cost and break-even
+
+For $N$ remaining requests with context growth $g$:
+
+$$
+S_j(N; r_0) = \sum_{k=0}^{N-1} q_j(\mathrm{ctx}_0 + kg,\ r_k,\ \mathrm{out}),
+\qquad
+r_0 = \text{observed warm prefix},\quad
+r_k \le \mathrm{ctx}_0 + (k-1)g \ \ (k \ge 1)
+$$
+
+The bound on $r_k$ matters: after a request, only the prefix the provider actually reports as cached can be reused. With no growth, the second request may read the first request's full context, but newly added context always pays the miss and write prices.
+
+![Break-even in remaining requests](docs/model/assets/break-even.svg)
+
+| Condition, 100k context, 2k output | Keep warm MiniMax (USD) | Switch to DeepSeek (USD) | Decision |
+| --- | ---: | ---: | --- |
+| DeepSeek warm prefix, $N=1$ | 0.0112 | 0.0015 | switch |
+| DeepSeek cold, $N=1$ | 0.0112 | 0.0162 | keep |
+| DeepSeek cold, client declares $N=2$ | 0.0224 | 0.0177 | switch |
+| Current cache unmeasured | unknown | — | no cost switch |
+
+A cold switch pays a one-off rebuild before the first token:
+
+$$
+P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\,(m_j + w_j)}{10^6}
+$$
+
+![One-off cache rebuild penalty](docs/model/assets/switch-penalty.svg)
+
+### 3. Switch gate
+
+With hysteresis $H$, a cost-driven switch requires
+
+$$
+\Delta C = S_{\mathrm{target}}(N) + H - S_{\mathrm{current}}(N) < 0.
+$$
+
+Cost alone is not sufficient. Every gate below must also hold:
+
+| Gate | Rule |
+| --- | --- |
+| Cache evidence | The current model's cache-read prefix was measured; a target prefix is warm only inside an explicitly supplied TTL |
+| Failure evidence | No matching unresolved quality failure for the target model |
+| Budget | The request reserve, an upper bound, fits the remaining task and conversation budget; the switch penalty is a decision quantity and is not charged twice |
+| Capacity | Forward switches and bounded evidence buffers have room; an exhausted buffer fails closed |
+| Capability | The target supports every hard requirement in the request |
+
+The reserve is intentionally an upper bound, not $q_j$: it protects the budget even when the cache misses. The expected cost only decides whether a switch is worth attempting.
+
+### 4. Evaluation design
+
+A routing change is accepted only by paired task outcomes, not by token counts or a single aggregation level. For paired binary outcomes $Y_i$:
+
+$$
+\hat{\Delta} = \frac{1}{n}\sum_{i=1}^{n}\left(Y_i^{\mathrm{target}} - Y_i^{\mathrm{current}}\right),
+\qquad
+\hat{\Delta} - z_{1-\alpha}\,\mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
+$$
+
+With discordance rate $d$ and true difference $\Delta$, the normal approximation gives
+
+$$
+\mathrm{SE} = \sqrt{\frac{d-\Delta^2}{n}},
+\qquad
+\operatorname{power}(n) = \Phi\!\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
+$$
+
+$$
+n \approx (d-\Delta^2)\left(\frac{z_{1-\alpha}+z_{1-\beta}}{\Delta}\right)^2.
+$$
+
+These power curves use acceptance margin $\delta_h=0$. For a nonzero margin, replace $\Delta$ in the power and sample-size equations by $\Delta-\delta_h$.
+
+![Power of the paired acceptance test](docs/model/assets/power.svg)
+
+At $d=0.30$ and target power $0.80$:
+
+| True $\Delta$ | 80% one-sided | 95% one-sided |
+| ---: | ---: | ---: |
+| 0.05 | 338 pairs | 736 pairs |
+| 0.10 | 83 pairs | 180 pairs |
+
+There is no universal minimum of 20 pairs. The required sample depends on the effect, the discordance rate, the confidence level, and the target power; if a stratum cannot reach it, report Evidence rather than a routing claim.
+
+### De-escalation policy
 
 A task starts on DeepSeek. It moves to Kimi only on explicit selection, benchmark evidence, or observed execution difficulty. Kimi is then sticky until the minimum residency and a clean recovery checkpoint allow a probe; chronic tasks need two consecutive clean checkpoints. The probe's successful requests put DeepSeek on probation, not on the recovered path: probation needs consecutive clean main requests before the task counts as recovered, and only that pass clears the recovery-attempt counter. A quality failure — an invalid probe request, serious evidence, or confirmed soft evidence — returns to Kimi with capped exponential backoff (8, then 16 by default); an availability failure returns without consuming a recovery attempt. Soft evidence is confirmed across two reviews (`relapse_pending`) before it counts as a relapse.
+
+Claude Code sends Anthropic Messages requests only to the local router. The router authenticates each request, rewrites provider-bound blocks, and asks the classifier and decision engine which provider should serve it. DeepSeek is the default; Kimi or MiniMax can be selected explicitly or by the opt-in three-model stage policy. Tasks that no rule classifies may receive one low-effort triage call to DeepSeek, and any triage failure falls back to DeepSeek. The chosen provider's SSE stream returns through the proxy unchanged. Configuration supplies routing thresholds and provider credentials. Health, telemetry, the status line, and the updater are side channels; they are listed in the component tables below and do not sit on the request path.
 
 ### Components
 

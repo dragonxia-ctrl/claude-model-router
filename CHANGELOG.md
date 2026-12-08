@@ -11,6 +11,10 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 - The status line activity strip now records and names MiniMax as a third provider (`M` and green in the default palette) instead of dropping MiniMax `route_decision` records. The usage probe labels MiniMax usage and seeds an explicit zero row, so all three router models stay visible in the turn footer and `/router-usage`.
 - A terminal too narrow for the activity strip now omits the strip instead of forcing four cells and overflowing the status row.
 
+### Documentation
+
+- Replaced the README architecture and state-machine diagrams with four separate mathematical-model figures, Markdown equations, and price/break-even/sample-size tables. The new section explicitly distinguishes the proposed v7 checkpoint-evidence model from current v2.0.0 production behavior; `docs/model/render-figures.mjs` regenerates the dependency-free SVGs.
+
 ## [2.0.0] - 2026-12-08
 
 Opt-in three-model release. The major version marks the new routing state machine; default behavior is unchanged, the established two-model engine remains the default, and no existing configuration key changes meaning. Enable the new policy only after configuring a MiniMax key and reviewing the shadow decision log.
