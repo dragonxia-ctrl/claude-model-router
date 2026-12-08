@@ -12,7 +12,7 @@ The policy was derived from public model comparisons consulted in November 2026.
 
 | Signal in task | Rationale | Result |
 | --- | --- | --- |
-| Video media block (`type: video` or `source.media_type: video/*`) | Only Kimi can consume video | Kimi (hard, never de-escalates) |
+| Video media block (`type: video` or `source.media_type: video/*`) | MiniMax M4 and Kimi both accept video; DeepSeek does not | First configured video-capable provider (hard, never auto-de-escalates) |
 | Long-horizon autonomous project/application/system delivery | Terminal-Bench-style advantage | Kimi |
 | Deep research, multi-step research, literature review, or source/evidence cross-verification | HLE-style research advantage | Kimi |
 | Olympiad/frontier math, theorem proving, formal proofs | FrontierMath-style advantage | Kimi |
@@ -95,7 +95,7 @@ An operator can also schedule a review out of band with `POST /v1/router/deescal
 All applicable conditions must hold:
 
 - de-escalation is enabled, DeepSeek is configured, and the selection is not an explicit override;
-- the task has no hard Kimi-only capability requirement (currently an actual video media block);
+- the task has no hard video capability requirement (MiniMax and Kimi both accept video);
 - the configured number of actual Kimi requests has completed;
 - failed-probe attempts remain below `maxAttempts`, or `retryAfterExhaustedRequests` Kimi requests have elapsed since the last failed probe;
 - a checkpoint occurred: a new human message, `windowToolCalls` new tool calls, `windowRequests` Kimi requests, `windowMs` elapsed since the last review, or (when enabled) `latency_window`;
@@ -214,6 +214,80 @@ The policy combines established reliability and routing patterns; it does not co
 
 Unlike an availability-only circuit breaker, this router also inspects task capabilities and execution evidence. A successful HTTP response alone cannot prove answer quality; recovery therefore requires both successful probes and a clean recent execution window.
 
+
+## Three-model stage routing (opt-in)
+
+`routing.threeModel.enabled` replaces the two-model decision engine with a stage policy over DeepSeek (D), MiniMax M4 (M) and Kimi (K). It is **off by default**. The existing two-model policy, including semantic triage and bounded de-escalation, is unchanged when the flag is off.
+
+The graph still has three nodes, six cross-model edges and three self-loops. What changes is the decision: a request is classified by the work stage, and a model switch is treated as an expensive event subject to hard gates, not a per-request score comparison.
+
+### Stage inference
+
+Stage inference reads the selected task text plus the recent tool window (the same `analyzeRecoveryWindow` evidence used by de-escalation). When the evidence is insufficient the stage is `unknown` and the current model stays. Non-interactive auxiliary calls are always `unknown`.
+
+| Stage | Evidence | Preferred model |
+| --- | --- | --- |
+| `design` | Architecture/design/refactor/cross-file/interface/pipeline language before or during implementation | MiniMax; DeepSeek if MiniMax is not configured |
+| `terminal_diag` | Environment, dependency, build, linker, interpreter or dynamic-library failure language, especially with failing verification | Kimi; MiniMax/DeepSeek fallbacks |
+| `verify` | The most recent tool action was a verification command without a failure | DeepSeek |
+| `local_edit` | Recent mutating tool calls, or failing verification for a concrete edit | DeepSeek |
+| `locate` | Recent read-only exploration | DeepSeek |
+| `unknown` | No usable evidence | Keep the current model; a new task opens on DeepSeek |
+
+A stage change is inferred only at confidence ≥ 0.6. The policy never switches a main session just because the task text is long, important or keyword-dense; the tool evidence has to agree.
+
+### Switch gates
+
+All applicable gates must pass:
+
+1. the target provider is configured;
+2. there is a real stage change, a confirmed stall, an operator review, a capability requirement, or a return after a failed switch;
+3. for stall-driven moves, the current model has served `minStageRequests` (default 3) requests in the current stage — a stage change itself does not pay this gate;
+4. the stage has used fewer than `maxSwitchesPerStage` (default 1) switches;
+5. the per-edge cooldown from a failed switch has expired;
+6. the task budget can cover the target request plus the cache-rebuild penalty;
+7. shadow mode, if enabled, records the decision without applying it.
+
+The policy is sticky inside a stage. It does not compare three continuously updated scores on every request, and it does not use another model's subjective review as a quality gate.
+
+### Stall detection
+
+A stall is a repeated blocker: the recent window contains an error signature that was already present in the previous review, with no new signature. `stallConfirmations` (default 2) consecutive such reviews trigger a re-evaluation. A new error signature or a new sub-goal resets the stall streak. A single failure is not a stall.
+
+### Switch cost and budget
+
+```text
+switchCost(i -> j) = contextTokens × (inputMissPrice(j) + cacheWritePrice(j)) / 1e6
+```
+
+At 200k tokens, a switch into Kimi costs about $0.80–1.20; at 800k it costs about $3.2–4.8, close to Kimi's average cost for a whole task. The switch gate therefore treats long-context context rebuilding as a first-class cost. Change of reasoning effort is treated the same way because it also invalidates the prompt cache.
+
+`maxCostPerTask` and `maxCallsPerTask` (both `null` by default) are hard caps. A reservation is taken before the request and settled from upstream usage; a response with no usage is charged its estimate, while an upstream error with no usage is not charged. A cap breach returns `429 budget_exceeded` before any provider call. `count_tokens` and preview do not consume budget.
+
+### Probation, failure and return
+
+A switch opens a probation window of `probationRequests` (default 2) successful main requests. A clean probation pass clears the attempt count; a quality failure returns the task to the previous model and sets an edge cooldown that grows `8 → 16 → 32` and caps at 32. Availability failures (408/425/429/5xx, connection, timeout, stream) do not consume a quality attempt. `invalid_request` (a 400 caused by our own adaptation) counts as a failed attempt for that edge but must be fixed in the adapter tests, not treated as evidence that the model is unsuitable.
+
+### Shadow mode and rollout
+
+`shadow: true` is the default when the feature is enabled. The router logs `threeModelTarget`, `threeModelWouldSwitch`, `threeModelSwitched`, the stage and every gate, but routes to the current model. Review that log, then set `shadow: false`. Turning shadow off triggers one review per existing task so the preferred stage can take over.
+
+### Adapter requirements
+
+- **MiniMax M4** (`https://api.minimax.io/anthropic`, model `MiniMax-M4`): thinking is always on, so `thinking: {type:"disabled"}` must never be sent (400); only `tool_choice: auto` is accepted; `temperature`, `top_p`, `top_k`, `stop_sequences` and `context_management` are stripped; depth is `output_config.effort` (`low/medium/high/xhigh/max`, default `max`).
+- **Kimi K3.1** always thinks; `output_config.effort` is translated to `reasoning_effort` (`low/high/max`).
+- **DeepSeek** keeps the existing behaviour. Its prices are peak/off-peak, so budget accounting uses the request timestamp.
+- Switching providers strips foreign `thinking` blocks while preserving tool-use/tool-result pairing. Same-provider turns keep their thinking blocks.
+
+### Telemetry
+
+`route_decision` carries `stage`, `stageConfidence`, `threeModelTarget`, `threeModelWouldSwitch`, `threeModelSwitched`, `threeModelShadow`, `threeModelReview`, `threeModelGates`, `estimatedCostUsd`, `switchCostUsd` and `contextTokens`. Completed requests record `cost_usd` and `context_tokens`. The three-model outcome is exported as `claude_router_three_model_total{outcome,provider}` and cost as `claude_router_cost_microusd_total{provider,model,purpose}`.
+
+### Limitations
+
+- The first release uses rules, not a learned value function. There is no `p_j`, `C_j`, `T_j` estimator and no reinforcement learning.
+- Semantic triage is not called in three-model mode; stage evidence is the signal.
+- The MiniMax adapter was verified against the published API contract and a local mock, not against a live key on this installation. Run the real-endpoint smoke test before relying on P0.
 
 ## Explicit override
 

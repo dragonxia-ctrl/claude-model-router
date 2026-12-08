@@ -54,7 +54,7 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 - 开启 `updates.auto` 后，可自动安装新的已发布版本，走与手动命令完全相同的验证流程。
 - 支持通过模型名或开头的 `[kimi]` / `[deepseek]` 标记显式指定供应商；问题里普通提到“使用 Kimi”不会切换供应商。
 
-**暂不支持：** OpenAI、Gemini、Groq、本地模型，以及 DeepSeek 与 Kimi 之外的任何供应商。新增供应商属于架构变更，而不是改一个配置项；请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+**暂不支持：** OpenAI、Gemini、Groq、本地模型，以及 DeepSeek、MiniMax、Kimi 之外的任何供应商。新增其他供应商属于架构变更，而不是改一个配置项；请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
@@ -191,11 +191,23 @@ flowchart TB
 | 长程、终端密集型 agent 任务 | Kimi 在 Terminal-Bench 类比较中有明显优势 | 真正长程或执行进展恶化时用 Kimi |
 | 困难工具辅助研究 | Kimi 在 HLE 类任务中有优势 | 面向来源核验的多步研究使用 Kimi |
 | 前沿数学、复杂视觉推理 | Kimi 有优势 | Kimi |
-| 视频媒体块 | 只有 Kimi 能处理视频 | Kimi（硬能力，不自动降级） |
+| 视频媒体块 | MiniMax M4 与 Kimi 支持视频，DeepSeek 不支持 | 第一个已配置的视频能力供应商（硬能力，不自动降级） |
 
 Kimi 不再永久粘滞。默认完成 4 次 Kimi 请求后，如果近期执行窗口干净且到达检查点，会发起 2 次 DeepSeek 探针请求；探针成功后进入 4 次请求的试用期，只有连续干净的主请求才会把任务标记为已恢复，避免 HTTP 可达就立刻造成 Kimi → DeepSeek → Kimi 脉冲。检查点是新用户消息，或长回合内每 12 次新工具调用、每 6 次 Kimi 请求、每 5 分钟（以先到者为准）的中途复查，因此单个长回合不再无限期锁定 Kimi。出现新失败则回到 Kimi，并采用有上限的指数退避；试用期失败和之后的回退都会继承尝试计数，连续 3 次探针失败后，会在超过 16 次 Kimi 请求后的第一个干净检查点重新尝试，而不是永久锁定。慢性不稳定任务需要连续多个干净检查点才能再次探针。只有真正的视频媒体块不会自动降级；文本里提到视频不算能力要求，非流式的辅助调用保持默认供应商。显式模型选择始终优先。`claude-router state` 和 `claude-router deescalate` 可以查看当前驻留状态并手动安排恢复检查点。
 
 完整规则、可调参数和开源设计参考见 [docs/routing-policy.md](docs/routing-policy.md)。
+
+### 三模型模式（可选）
+
+添加 `minimax` 供应商后，把 `routing.threeModel.enabled` 设为 `true` 即可启用。策略按工作阶段而不是只按任务文本选模：
+
+| 阶段 | 首选 | 原因 |
+| --- | --- | --- |
+| 设计、跨文件接口、训练/评测管线 | MiniMax M4 | 长程工程能力接近 Kimi，成本约为其一半 |
+| 终端与环境诊断 | Kimi K3.1 Pro | Terminal-Bench 类任务上的明显优势，也是 Kimi 唯一明显领先的入口 |
+| 定位、局部修改、回归验证 | DeepSeek | 最便宜最快；在仓库级补丁上并不弱 |
+
+切换必须同时满足：真实阶段变化或确认的重复阻塞、阶段驻留、每阶段切换预算、未过期的边冷却，以及目标请求加缓存重建成本仍在预算内。切换后进入试用期；切换失败会退回上一个模型。启用时 `shadow` 默认是 `true`，只记录“会切到谁、为什么”，不改变实际路由。`maxCostPerTask` 和 `maxCallsPerTask` 是可选硬上限，超限会在调用上游前返回 `429 budget_exceeded`。未启用时仍是原来的双模型引擎，行为不变。详见 [三模型阶段路由](docs/routing-policy.md#three-model-stage-routing-opt-in)。
 
 ---
 
@@ -416,6 +428,11 @@ node bin/claude-router.mjs verify
       "baseUrl": "https://api.deepseek.com/anthropic",
       "model": "deepseek-flash",
       "apiKey": "<DeepSeek key>"
+    },
+    "minimax": {
+      "baseUrl": "https://api.minimax.io/anthropic",
+      "model": "MiniMax-M4",
+      "apiKey": "<MiniMax key，仅三模型模式需要>"
     }
   },
   "routing": {
@@ -424,6 +441,14 @@ node bin/claude-router.mjs verify
     "triageConfidence": 0.8,
     "triageTimeoutMs": 8000,
     "triageMaxInputChars": 6000,
+    "threeModel": {
+      "enabled": false,
+      "shadow": true,
+      "minStageRequests": 3,
+      "maxSwitchesPerStage": 1,
+      "maxCostPerTask": null,
+      "maxCallsPerTask": null
+    },
     "deescalation": {
       "enabled": true,
       "minKimiRequests": 4,
@@ -465,6 +490,7 @@ node bin/claude-router.mjs verify
 | `routing.triageTimeoutMs` | 分类器超时 |
 | `routing.triageMaxInputChars` | 发送给分类器的最大任务字符数 |
 | `routing.deescalation` | 有界 Kimi 驻留、恢复探针、退避与可选的延迟检查点（默认关闭）；详见[路由策略](docs/routing-policy.md) |
+| `routing.threeModel` | 可选三模型阶段路由：`enabled`、`shadow`、阶段驻留、切换预算、费用/调用上限；详见[三模型阶段路由](docs/routing-policy.md#three-model-stage-routing-opt-in) |
 | `updates` | 可选：自动安装已发布版本（`auto`）、源码 checkout（`source`）与 launchd 标签（`launchdLabel`）；见[从 GitHub 更新](#从-github-更新) |
 | `telemetry` | 可选私有 JSONL 持久化、保留与轮转；详见[可观测性](docs/observability.md) |
 

@@ -6,9 +6,36 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-08
+
+Opt-in three-model release. The major version marks the new routing state machine; default behavior is unchanged, the established two-model engine remains the default, and no existing configuration key changes meaning. Enable the new policy only after configuring a MiniMax key and reviewing the shadow decision log.
+
+### Added
+
+- **Three-model stage routing** (`routing.threeModel.enabled`, default `false`): DeepSeek, MiniMax M4 and Kimi K3.1 Pro behind the same three-node directed graph. The policy infers `locate`, `local_edit`, `design`, `terminal_diag`, `verify` or `unknown` from task text and recent tool evidence, then chooses the stage's preferred model. `unknown` keeps the current model, and a new task may open directly on MiniMax or Kimi without spending a DeepSeek request first.
+- **Switch gates instead of per-request score chasing.** A switch requires a configured target, a real stage change or confirmed stall, stage residency for stall-driven moves, at most `maxSwitchesPerStage` moves in a stage, budget for the target request plus the cache-rebuild penalty, and an unexpired per-edge cooldown. A switch enters probation; a failed switch returns to the previous model and backs off the failed edge (`8`, `16`, ... capped at 32 requests). Shadow mode (`shadow: true`, the default when enabled) records the target and gates without changing the route.
+- **Cache-aware switch cost** in `src/pricing.mjs`: the one-off prefill penalty is `contextTokens × (input-miss price + cache-write price)`, using the 2026-12-08 list prices. DeepSeek peak/off-peak hours, Kimi 5-minute/1-hour cache writes, and MiniMax's automatic cache are priced explicitly.
+- **Per-task budget ledger** (`routing.threeModel.maxCostPerTask`, `maxCallsPerTask`, both `null` by default): reservations are taken before each main request and settled from upstream usage. A cap breach returns `429 budget_exceeded` before the upstream call. `count_tokens` and preview never spend budget.
+- **MiniMax Anthropic adapter**: `https://api.minimax.io/anthropic` with `MiniMax-M4`; strips `thinking: {type:"disabled"}` (a 400 on M4), non-`auto` `tool_choice`, and the ignored sampling/context fields; preserves `output_config.effort`. Kimi translates `output_config.effort` to `reasoning_effort`. Cross-provider history still drops foreign thinking blocks and keeps tool-use/result pairing.
+- **Operator visibility**: `x-router-stage`, `x-router-shadow`, `x-router-switch` and `x-router-target` response headers; `route_decision` gains stage, target, would-switch/applied, gates, estimates and context tokens; `claude-router state` prints stage residency in three-model mode; `/v1/router/state` reports the active mode.
+- New Prometheus families `claude_router_three_model_total{outcome,provider}`, `claude_router_cost_microusd_total{provider,model,purpose}` and `claude_router_context_tokens`; persisted request records gain `cost_usd` and `context_tokens`.
+
+### Changed
+
+- `providers.minimax` is accepted and validated when present; `kimi` and `deepseek` remain required for compatibility. Provider-specific `pricing` and `capabilities` overrides are accepted.
+- Video is no longer described as Kimi-only: MiniMax M4 accepts video through its Anthropic-compatible endpoint, so the hard capability selects the first configured video-capable provider.
+- Explicit selection accepts `[minimax]`, `force minimax`, and model ids beginning with `minimax`.
+- The three-model policy does not call semantic triage: stage rules and executable evidence are the signal. The two-model engine keeps triage unchanged.
+
 ### Documentation
 
 - README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.
+- The READMEs, `docs/routing-policy.md`, `docs/architecture.md`, `docs/security.md` and `config/config.example.json` document the three-model mode, its gate and budget settings, the provider adapters and the MiniMax key requirement.
+
+### Evidence
+
+- `npm test`: 188 tests, 0 failures. New coverage includes provider adaptation, peak/off-peak pricing and switch cost, conservative stage inference, MiniMax first-request routing, stage-boundary return to DeepSeek, shadow decisions and shadow exit, budget refusal and `count_tokens` exemption, stall-driven switching with residency, the switch-per-stage cap, failed-switch return/cooldown, and priced usage export.
+- No live MiniMax request was made: this installation has no MiniMax key. The adapter is exercised against a local Anthropic-compatible mock; provider-specific field rules follow the MiniMax Anthropic API documentation captured on 2026-12-08. Treat P0 as complete only after the real endpoint smoke test.
 
 ## [1.6.3] - 2026-12-01
 

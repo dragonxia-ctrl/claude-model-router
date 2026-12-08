@@ -1,7 +1,7 @@
 {
   "name": "claude-model-router",
-  "version": "1.6.3",
-  "description": "A local routing proxy that lets Claude Code choose between DeepSeek and Kimi per task, with safe installation and Docker deployment.",
+  "version": "2.0.0",
+  "description": "A local routing proxy that lets Claude Code choose between DeepSeek, MiniMax and Kimi per task, with safe installation and Docker deployment.",
   "type": "module",
   "bin": {
     "claude-router": "bin/claude-router.mjs"
@@ -24,6 +24,7 @@
     "claude-code",
     "model-router",
     "deepseek",
+    "minimax",
     "kimi",
     "anthropic",
     "proxy",

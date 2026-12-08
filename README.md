@@ -8,7 +8,7 @@
 
 A local, safety-first routing proxy for **Claude Code**. It keeps DeepSeek as the default model and escalates to Kimi only when public benchmark evidence or live task signals show a clear Kimi advantage.
 
-> **Status:** early public release. Currently supports **DeepSeek and Kimi only**.
+> **Status:** early public release. Currently supports **DeepSeek, MiniMax M4 and Kimi**.
 >
 > This is an independent community project. It is not affiliated with or endorsed by Anthropic, DeepSeek, or Moonshot AI. Claude Code is a product of Anthropic.
 
@@ -54,7 +54,7 @@ This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the 
 - Can install a newer published release by itself when `updates.auto` is on, through the same verified update path as the manual command.
 - Supports explicit forcing with a model alias or a leading `[kimi]` / `[deepseek]` marker. Ordinary mentions such as “use Kimi” in a question do not switch providers.
 
-**Not supported yet:** OpenAI, Gemini, Groq, local models, or any provider other than DeepSeek and Kimi. Adding a provider is a design change, not a configuration tweak; see [CONTRIBUTING.md](CONTRIBUTING.md).
+**Not supported yet:** OpenAI, Gemini, Groq, local models, or any provider other than DeepSeek, MiniMax and Kimi. Adding another provider is a design change, not a configuration tweak; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 
@@ -200,11 +200,23 @@ The default policy is intentionally conservative. It is based on public comparis
 | Terminal-heavy long-horizon agent work | Kimi clearly ahead on Terminal-Bench-style comparisons | Kimi when the task is genuinely long-horizon or progress degrades |
 | Difficult tool-assisted research | Kimi ahead on HLE-style tasks | Kimi for source-oriented multi-step research |
 | Frontier math, complex visual reasoning | Kimi advantage | Kimi |
-| Video media blocks | Only Kimi can consume video | Kimi (hard, never de-escalates) |
+| Video media blocks | MiniMax M4 and Kimi accept video; DeepSeek does not | First configured video-capable provider (hard, never de-escalates) |
 
 Kimi residency is bounded rather than permanent. After four Kimi requests by default, a clean recent execution window at a recovery checkpoint permits two DeepSeek probe requests. A successful probe enters a four-request probation window; only consecutive clean requests mark the task recovered, so HTTP reachability alone cannot cause a rapid Kimi → DeepSeek → Kimi pulse. A checkpoint is a new human message, or — inside a long tool-use turn — every 12 new tool calls, every 6 Kimi requests, or every 5 minutes of the same task, whichever comes first. New failures return to Kimi with capped exponential backoff; failed probation and later relapses inherit the attempt count, and after three failed probes recovery is retried at the first clean checkpoint past 16 Kimi requests rather than stopping forever. Chronically unstable tasks must pass consecutive clean checkpoints before probing. Only actual video media never automatically de-escalates. A text mention of video is not a capability requirement, and non-streaming auxiliary calls stay on the default provider. Explicit model selection still wins. `claude-router state` and `claude-router deescalate` expose the live residency state and a manual recovery checkpoint.
 
 The exact rules, tuning knobs, and open-source design references are documented in [docs/routing-policy.md](docs/routing-policy.md).
+
+### Three-model mode (opt-in)
+
+Set `routing.threeModel.enabled` to `true` after adding a `minimax` provider. The policy routes by work stage instead of by task text alone:
+
+| Stage | Preferred | Why |
+| --- | --- | --- |
+| Design, cross-file interfaces, pipelines | MiniMax M4 | Long-horizon engineering quality at roughly half Kimi's cost |
+| Terminal/environment diagnosis | Kimi K3.1 Pro | Terminal-Bench-style advantage; the one stage where Kimi clearly leads |
+| Locate, local edits, verification | DeepSeek | Cheapest and fastest; not weaker on repository patches |
+
+A switch needs a real stage change or a confirmed repeated blocker, stage residency, the per-stage switch budget, an unexpired cooldown, and budget for the target request plus the cache-rebuild penalty. Switches enter probation; a failed switch returns to the previous model. `shadow: true` (the default when enabled) logs what would happen without changing the route. `maxCostPerTask` and `maxCallsPerTask` are optional hard caps; exceeding one returns `429 budget_exceeded` before the provider call. The two-model engine remains the default and is unchanged when the flag is off. See [three-model stage routing](docs/routing-policy.md#three-model-stage-routing-opt-in).
 
 ---
 
@@ -425,6 +437,11 @@ The active config lives at `~/.claude/model-router/config.json` and is never com
       "baseUrl": "https://api.deepseek.com/anthropic",
       "model": "deepseek-flash",
       "apiKey": "<DeepSeek key>"
+    },
+    "minimax": {
+      "baseUrl": "https://api.minimax.io/anthropic",
+      "model": "MiniMax-M4",
+      "apiKey": "<MiniMax key, only for three-model mode>"
     }
   },
   "routing": {
@@ -433,6 +450,14 @@ The active config lives at `~/.claude/model-router/config.json` and is never com
     "triageConfidence": 0.8,
     "triageTimeoutMs": 8000,
     "triageMaxInputChars": 6000,
+    "threeModel": {
+      "enabled": false,
+      "shadow": true,
+      "minStageRequests": 3,
+      "maxSwitchesPerStage": 1,
+      "maxCostPerTask": null,
+      "maxCallsPerTask": null
+    },
     "deescalation": {
       "enabled": true,
       "minKimiRequests": 4,
@@ -474,6 +499,7 @@ The active config lives at `~/.claude/model-router/config.json` and is never com
 | `routing.triageTimeoutMs` | Timeout for the classifier |
 | `routing.triageMaxInputChars` | Maximum task characters sent to the classifier |
 | `routing.deescalation` | Bounded Kimi residency, recovery probes, backoff, and the optional latency checkpoint (off by default); see [routing policy](docs/routing-policy.md) |
+| `routing.threeModel` | Optional three-model stage routing: `enabled`, `shadow`, stage residency, switch budget, cost/call caps; see [three-model stage routing](docs/routing-policy.md#three-model-stage-routing-opt-in) |
 | `updates` | Optional automatic installation of published releases (`auto`), the source checkout (`source`), and the launchd label (`launchdLabel`); see [Updating from GitHub](#updating-from-github) |
 | `telemetry` | Optional private JSONL persistence, retention, and rotation; see [observability](docs/observability.md) |
 

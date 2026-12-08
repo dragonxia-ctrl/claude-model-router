@@ -355,7 +355,10 @@ async function stateCommand(flags) {
   if (flags.json) console.log(JSON.stringify(result, null, 2));
   else if (!result.states.length) console.log('No in-memory routing state.');
   else for (const state of result.states) {
-    console.log(`${state.conversationKey.slice(0, 12)}  ${state.provider}/${state.phase}  kimi=${state.kimiRequests}/${state.requiredKimiRequests}  attempts=${state.attempts}${state.forced ? '  forced-checkpoint' : ''}`);
+    const residency = state.stageRequests !== undefined
+      ? `stage=${state.stageRequests} switches=${state.stageSwitches ?? 0}`
+      : `kimi=${state.kimiRequests}/${state.requiredKimiRequests}`;
+    console.log(`${state.conversationKey.slice(0, 12)}  ${state.provider}/${state.phase}  ${residency}  attempts=${state.attempts}${state.forced ? '  forced-checkpoint' : ''}`);
   }
   return 0;
 }

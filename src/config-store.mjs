@@ -22,9 +22,8 @@ export function normalizeConfig(raw) {
   assert(Number.isInteger(router.port) && router.port > 0 && router.port <= 65535, 'router.port must be an integer from 1 to 65535');
   assert(/^[a-f0-9]{32,}$/i.test(router.token || ''), 'router.token is missing or too short');
 
-  for (const name of ['kimi', 'deepseek']) {
-    const provider = raw.providers?.[name];
-    assert(provider && typeof provider === 'object', `Missing provider: ${name}`);
+  for (const [name, provider] of Object.entries(raw.providers || {})) {
+    assert(provider && typeof provider === 'object' && !Array.isArray(provider), `providers.${name} must be an object`);
     for (const key of ['baseUrl', 'model', 'apiKey']) {
       assert(typeof provider[key] === 'string', `providers.${name}.${key} must be a string`);
     }
@@ -32,6 +31,14 @@ export function normalizeConfig(raw) {
     let url;
     try { url = new URL(provider.baseUrl); } catch { throw new Error(`providers.${name}.baseUrl must be a valid URL`); }
     assert(['http:', 'https:'].includes(url.protocol), `providers.${name}.baseUrl must use http or https`);
+    for (const key of ['pricing', 'capabilities']) {
+      if (provider[key] !== undefined) {
+        assert(provider[key] && typeof provider[key] === 'object' && !Array.isArray(provider[key]), `providers.${name}.${key} must be an object`);
+      }
+    }
+  }
+  for (const name of ['kimi', 'deepseek']) {
+    assert(raw.providers?.[name] && typeof raw.providers[name] === 'object', `Missing provider: ${name}`);
   }
 
   if (raw.routing !== undefined) {
@@ -72,6 +79,24 @@ export function normalizeConfig(raw) {
       const merged = { ...DEESCALATION_DEFAULTS, ...policy };
       assert(merged.maxBackoffRequests >= merged.minKimiRequests, 'routing.deescalation.maxBackoffRequests must be at least minKimiRequests');
       assert(merged.minRecentToolCalls <= merged.windowToolCalls, 'routing.deescalation.minRecentToolCalls must not exceed windowToolCalls');
+    }
+    if (routing.threeModel !== undefined) {
+      assert(routing.threeModel && typeof routing.threeModel === 'object' && !Array.isArray(routing.threeModel), 'routing.threeModel must be an object');
+      const policy = routing.threeModel;
+      for (const key of ['enabled', 'shadow']) {
+        if (policy[key] !== undefined) assert(typeof policy[key] === 'boolean', `routing.threeModel.${key} must be a boolean`);
+      }
+      for (const key of ['minStageRequests', 'probationRequests', 'stallConfirmations', 'maxAttempts']) {
+        if (policy[key] !== undefined) assert(Number.isInteger(policy[key]) && policy[key] >= 1, `routing.threeModel.${key} must be a positive integer`);
+      }
+      for (const key of ['maxSwitchesPerStage', 'switchCooldownRequests']) {
+        if (policy[key] !== undefined) assert(Number.isInteger(policy[key]) && policy[key] >= 0, `routing.threeModel.${key} must be a non-negative integer`);
+      }
+      for (const key of ['maxCostPerTask', 'maxCallsPerTask']) {
+        if (policy[key] !== undefined && policy[key] !== null) {
+          assert(Number.isFinite(policy[key]) && policy[key] > 0, `routing.threeModel.${key} must be a positive number or null`);
+        }
+      }
     }
   }
   if (raw.updates !== undefined) {
