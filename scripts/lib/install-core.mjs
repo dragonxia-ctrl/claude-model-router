@@ -16,6 +16,7 @@ import {
 const PROVIDER_DEFAULTS = Object.freeze({
   kimi: { baseUrl: 'https://api.moonshot.cn/anthropic', model: 'kimi-k3.1-pro' },
   deepseek: { baseUrl: 'https://api.deepseek.com/anthropic', model: 'deepseek-flash' },
+  minimax: { baseUrl: 'https://api.minimax.io/anthropic', model: 'MiniMax-M4' },
 });
 
 const HELPER_SOURCE = `#!/usr/bin/env node
@@ -51,6 +52,7 @@ export function buildConfig({ existing = null, providerKeys = {}, port, host, to
   const baseProviders = base.providers || {};
   const existingToken = base.router?.token;
   const config = {
+    ...base,
     router: {
       host: host || base.router?.host || '127.0.0.1',
       port: port || base.router?.port || 17861,
@@ -60,12 +62,18 @@ export function buildConfig({ existing = null, providerKeys = {}, port, host, to
     routing: { ...ROUTING_DEFAULTS, ...(base.routing || {}) },
     updates: { auto: false, ...(base.updates || {}) },
   };
-  for (const name of ['kimi', 'deepseek']) {
+  for (const name of ['kimi', 'deepseek', 'minimax']) {
     const prior = baseProviders[name] || {};
+    const apiKey = (providerKeys[name] || '').trim() || prior.apiKey || '';
+    // MiniMax is optional: keep it out of the config until a key exists, so
+    // installs and upgrades never write an empty provider block.
+    if (name === 'minimax' && !apiKey) continue;
     config.providers[name] = {
       baseUrl: prior.baseUrl || PROVIDER_DEFAULTS[name].baseUrl,
       model: prior.model || PROVIDER_DEFAULTS[name].model,
-      apiKey: (providerKeys[name] || '').trim() || prior.apiKey || '',
+      apiKey,
+      ...(prior.pricing ? { pricing: prior.pricing } : {}),
+      ...(prior.capabilities ? { capabilities: prior.capabilities } : {}),
     };
   }
   return normalizeConfig(config);

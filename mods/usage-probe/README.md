@@ -1,6 +1,6 @@
 # Usage Probe
 
-A terminal-only Claude Code mod that places real DeepSeek/Kimi token usage and model-request time immediately above the native turn-duration footer.
+A terminal-only Claude Code mod that places real DeepSeek/MiniMax/Kimi token usage and model-request time immediately above the native turn-duration footer.
 
 ## Use
 
@@ -17,7 +17,7 @@ Restart Claude Code after installation. For local development without installing
 claude --plugin-dir "$PWD/mods/usage-probe"
 ```
 
-After a completed main-conversation turn, the footer shows both models, their token totals and ratios, and their model-request durations and ratios. Use `/router-usage` for input/output/cache details and request counts.
+After a completed main-conversation turn, the footer shows all three models, their token totals and ratios, and their model-request durations and ratios. Use `/router-usage` for input/output/cache details and request counts.
 
 The `Usage` rows describe only the last completed turn, so on their own they lose everything before a context compaction or a continuation. From the second completed turn on, a `Session` block follows them with the same figures summed over every turn of the session, and `/router-usage` prints those session totals too. A cleared or resumed session starts the totals over, as does reloading the mod mid-session.
 
@@ -30,6 +30,6 @@ claude plugin validate mods/usage-probe
 claude plugin test mods/usage-probe
 ```
 
-The tests cover mixed-model summaries, an unused model's explicit zero, missing/interrupted usage, subagent isolation, session totals across turns and a session reset, and formatting. They verify that the custom usage rows precede the original `TurnDuration` component. Actual terminal rendering remains dependent on the Claude Code version; this mod does not claim to add the same footer to desktop or IDE surfaces.
+The tests cover mixed-model summaries, the unused models' explicit zeros, missing/interrupted usage, subagent isolation, session totals across turns and a session reset, and formatting. They verify that the custom usage rows precede the original `TurnDuration` component. Actual terminal rendering remains dependent on the Claude Code version; this mod does not claim to add the same footer to desktop or IDE surfaces.
 
 See [docs/observability.md](../../docs/observability.md) for router-side health endpoints, Prometheus metrics, and privacy-preserving JSONL telemetry.

@@ -4,6 +4,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 export const HISTOGRAM_BUCKETS_SECONDS = [0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120];
 export const HISTOGRAM_BUCKETS_TOKENS_PER_SECOND = [1, 2, 5, 10, 20, 30, 50, 80, 120, 200, 400, 800];
+export const HISTOGRAM_BUCKETS_CONTEXT_TOKENS = [1_000, 10_000, 50_000, 100_000, 200_000, 400_000, 800_000, 1_000_000, 2_000_000];
 
 const DEFAULTS = Object.freeze({
   enabled: true,
@@ -210,6 +211,12 @@ export function createTelemetry(options = {}) {
         if (record.usage[key]) inc('claude_router_tokens_total', { provider, model, type }, record.usage[key]);
       }
     }
+    if (Number.isFinite(record.costUsd)) {
+      inc('claude_router_cost_microusd_total', { provider, model, purpose }, Math.round(record.costUsd * 1e6));
+    }
+    if (Number.isFinite(record.contextTokens)) {
+      observe('claude_router_context_tokens', { provider, model }, record.contextTokens, HISTOGRAM_BUCKETS_CONTEXT_TOKENS);
+    }
     if (record.route) {
       inc('claude_router_route_decisions_total', {
         provider: record.route.selectedProvider,
@@ -246,6 +253,12 @@ export function createTelemetry(options = {}) {
           from_provider: record.route.previousProvider,
           to_provider: record.route.selectedProvider,
           source: record.route.source,
+        });
+      }
+      if (record.route.threeModelOutcome) {
+        inc('claude_router_three_model_total', {
+          outcome: record.route.threeModelOutcome,
+          provider: record.route.selectedProvider,
         });
       }
       if (record.probeFailureClass) {
@@ -291,6 +304,13 @@ export function createTelemetry(options = {}) {
       probeFailureClass: record.probeFailureClass || null,
       usage: record.usage || null,
       errorKind: record.errorKind || null,
+      costUsd: record.costUsd ?? null,
+      contextTokens: record.contextTokens ?? null,
+      stage: record.route?.stage ?? null,
+      threeModelTarget: record.route?.threeModelTarget ?? null,
+      threeModelSwitched: record.route?.threeModelSwitched ?? null,
+      threeModelWouldSwitch: record.route?.threeModelWouldSwitch ?? null,
+      threeModelShadow: record.route?.threeModelShadow ?? null,
     }));
 
     persist({
@@ -312,6 +332,8 @@ export function createTelemetry(options = {}) {
       probe_failure_class: record.probeFailureClass || null,
       usage: record.usage || null,
       error_kind: record.errorKind || null,
+      cost_usd: record.costUsd ?? null,
+      context_tokens: record.contextTokens ?? null,
       route: record.route || null,
     });
   }

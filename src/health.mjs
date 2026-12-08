@@ -62,6 +62,10 @@ export function deepHealth(config, telemetry) {
     ])),
     routing: {
       semanticTriage: Boolean(config.routing?.semanticTriage),
+      threeModel: {
+        enabled: config.routing?.threeModel?.enabled === true,
+        shadow: config.routing?.threeModel?.shadow !== false,
+      },
       revision: config.revision || 1,
     },
     telemetry: telemetrySnapshot,

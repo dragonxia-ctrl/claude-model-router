@@ -2,7 +2,7 @@
 
 ## Assets
 
-- DeepSeek and Kimi API keys.
+- DeepSeek, MiniMax and Kimi API keys.
 - The local router bearer token.
 - Claude Code `settings.json` and unrelated user preferences.
 - Prompts, source code, tool output, and model responses.

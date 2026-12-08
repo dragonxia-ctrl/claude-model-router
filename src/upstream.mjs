@@ -1,8 +1,9 @@
 import { error } from './http-utils.mjs';
 import { createUsageTap } from './usage.mjs';
+import { costOfUsage } from './pricing.mjs';
 
 export async function forward({
-  req, res, body, provider, requestId, telemetry, route,
+  req, res, body, provider, requestId, telemetry, route, config,
   conversationKey, taskKey, purpose = 'main', onOutcome,
 }) {
   const controller = new AbortController();
@@ -21,6 +22,12 @@ export async function forward({
   const finish = () => {
     if (finished) return;
     finished = true;
+    const contextTokens = usage
+      ? (usage.input_tokens || 0) + (usage.cache_read_input_tokens || 0) + (usage.cache_creation_input_tokens || 0)
+      : null;
+    const cost = usage
+      ? costOfUsage(provider.name, usage, { config: config || {}, at: startedAt })
+      : null;
     const record = {
       at: startedAt,
       requestId,
@@ -33,6 +40,9 @@ export async function forward({
       durationMs: Math.round(performance.now() - start),
       responseBytes,
       usage,
+      costUsd: cost?.usd ?? null,
+      costBreakdown: cost?.breakdown ?? null,
+      contextTokens,
       errorKind: failureKind,
       route,
       conversationKey,

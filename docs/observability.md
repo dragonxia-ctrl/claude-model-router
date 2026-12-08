@@ -164,15 +164,17 @@ The render reads only local files, so it is safe on every status line refresh. W
 
 ```text
 Usage · DeepSeek 0 tok   · 0% tok   · 0.0s  · 0% time
+        MiniMax  0 tok   · 0% tok   · 0.0s  · 0% time
         Kimi     500 tok · 100% tok · 2.1s  · 100% time
 Session · DeepSeek 6.5k tok · 93% tok · 18.4s · 71% time
+          MiniMax  0 tok    · 0% tok  · 0.0s  · 0% time
           Kimi     500 tok  · 7% tok  · 7.4s  · 29% time
 Churned for 22s · done Tuesday 22:53
 ```
 
 The `Usage` rows are the last completed turn alone; the `Session` rows, shown from the second completed turn on, sum the same figures over every turn of the session. A context compaction or a continuation starts a new turn, so the turn rows then cover only the latest segment while the session rows keep the earlier ones. `/router-usage` prints both breakdowns. A cleared or resumed session, or reloading the mod mid-session, starts the totals over.
 
-The displayed token total is the sum of input, output, cache-read, and cache-creation tokens. It is an accounted token-volume ratio, **not a price or billed-cost ratio**. Model time is measured around each `turn.step`; turn wall time also includes tools and other non-model work. Both router models are shown, including an explicit zero for an unused model. Missing usage is labeled `usage unavailable`/`partial usage`, and interrupted turns are labeled partial rather than silently treated as complete. Subagent traffic is excluded from the main-conversation summary.
+The displayed token total is the sum of input, output, cache-read, and cache-creation tokens. It is an accounted token-volume ratio, **not a price or billed-cost ratio**. Model time is measured around each `turn.step`; turn wall time also includes tools and other non-model work. All three router models are shown, including an explicit zero for an unused model. Missing usage is labeled `usage unavailable`/`partial usage`, and interrupted turns are labeled partial rather than silently treated as complete. Subagent traffic is excluded from the main-conversation summary.
 
 The footer integration is terminal-only; desktop and IDE surfaces do not use the terminal `TurnDuration` renderer. Plugin tests verify component ordering, but rendering can remain version-dependent across Claude Code releases.
 
