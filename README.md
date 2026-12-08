@@ -586,7 +586,7 @@ Install the bundled terminal mod from the repository marketplace, then restart C
 /plugin install usage-probe@claude-model-router
 ```
 
-After each completed turn it shows DeepSeek/Kimi token totals, token ratios, and model-request time immediately above the native turn-duration footer, plus a `Session` block that keeps the whole conversation's totals across context compactions. `/router-usage` shows the detailed breakdown. The probe is terminal-only and does not need provider keys.
+After each completed turn it shows DeepSeek/MiniMax/Kimi token totals, token ratios, and model-request time immediately above the native turn-duration footer, plus a `Session` block that keeps the whole conversation's totals across context compactions. `/router-usage` shows the detailed breakdown. The probe is terminal-only and does not need provider keys.
 
 ### Version display in Claude Code
 
@@ -612,7 +612,7 @@ The same setting can point at `status-line.mjs` instead, which puts the model ac
 }
 ```
 
-It reads `session_id` from the JSON Claude Code passes on stdin and renders `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`: the model serving the current request, an 80-second sample of DeepSeek (blue) and Kimi (amber) traffic, and the same release states listed below. The strip shows only this terminal's activity when the router log carries session tags (Claude Code requests always do; older logs render the global view). `CLAUDE_ROUTER_CELLS` and `CLAUDE_ROUTER_CELL_MS` widen the sample. `claude-router update` deploys the strip with the runtime (`src/status-line.mjs`, `src/activity.mjs`, and `src/session.mjs`).
+It reads `session_id` from the JSON Claude Code passes on stdin and renders `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`: the model serving the current request, an 80-second sample of DeepSeek (blue), MiniMax (green) and Kimi (amber) traffic, and the same release states listed below. Without color the strip uses `D`, `M`, and `K`. The strip shows only this terminal's activity when the router log carries session tags (Claude Code requests always do; older logs render the global view). `CLAUDE_ROUTER_CELLS` and `CLAUDE_ROUTER_CELL_MS` widen the sample. `claude-router update` deploys the strip with the runtime (`src/status-line.mjs`, `src/activity.mjs`, and `src/session.mjs`).
 
 The status line uses local files only on the render path and shows:
 

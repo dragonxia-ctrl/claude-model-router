@@ -577,7 +577,7 @@ claude-router update --auto        # 查看开关、最近一次尝试及其错�
 /plugin install usage-probe@claude-model-router
 ```
 
-每个回合完成后，原生耗时页脚上方会显示 DeepSeek/Kimi 的 token 总量、比例和模型请求耗时；`/router-usage` 可查看详细拆分。该探针仅支持终端，不需要供应商 key。
+每个回合完成后，原生耗时页脚上方会显示 DeepSeek/MiniMax/Kimi 的 token 总量、比例和模型请求耗时；`/router-usage` 可查看详细拆分。该探针仅支持终端，不需要供应商 key。
 
 ### 在 Claude Code 中显示版本
 
@@ -603,7 +603,7 @@ claude-router update --auto        # 查看开关、最近一次尝试及其错�
 }
 ```
 
-它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/Kimi（琥珀色）流量，以及下面同样的版本状态。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
+它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/MiniMax（绿色）/Kimi（琥珀色）流量，以及下面同样的版本状态。无色模式下活动条使用 `D`、`M`、`K`。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
 
 状态栏的渲染路径只读本地文件，显示规则：
 

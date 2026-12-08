@@ -1,7 +1,8 @@
-const MODELS = new Set(['deepseek', 'kimi']);
+const MODELS = new Set(['deepseek', 'minimax', 'kimi']);
 
 export const MODEL_LABELS = Object.freeze({
   deepseek: 'DeepSeek',
+  minimax: 'MiniMax',
   kimi: 'Kimi',
   idle: '空闲',
 });
