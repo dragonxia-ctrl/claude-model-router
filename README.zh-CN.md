@@ -281,11 +281,12 @@ npm run setup
 npm run setup -- --apply
 ```
 
-程序会提示输入 Kimi 和 DeepSeek key，输入不会回显。已有 key 时直接回车即可保留。非交互环境可使用：
+程序会提示输入 Kimi 和 DeepSeek key，输入不会回显。已有 key 时直接回车即可保留。MiniMax key 是可选项，直接回车跳过；只有提供后才会写入配置。非交互环境可使用：
 
 ```bash
 export CLAUDE_ROUTER_KIMI_KEY="..."
 export CLAUDE_ROUTER_DEEPSEEK_KEY="..."
+export CLAUDE_ROUTER_MINIMAX_KEY="..."   # 可选
 npm run setup -- --apply
 ```
 
@@ -294,6 +295,7 @@ PowerShell：
 ```powershell
 $env:CLAUDE_ROUTER_KIMI_KEY = "..."
 $env:CLAUDE_ROUTER_DEEPSEEK_KEY = "..."
+$env:CLAUDE_ROUTER_MINIMAX_KEY = "..."   # 可选
 npm run setup -- --apply
 ```
 

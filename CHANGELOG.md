@@ -19,6 +19,7 @@ Opt-in three-model release. The major version marks the new routing state machin
 - **MiniMax Anthropic adapter**: `https://api.minimax.io/anthropic` with `MiniMax-M4`; strips `thinking: {type:"disabled"}` (a 400 on M4), non-`auto` `tool_choice`, and the ignored sampling/context fields; preserves `output_config.effort`. Kimi translates `output_config.effort` to `reasoning_effort`. Cross-provider history still drops foreign thinking blocks and keeps tool-use/result pairing.
 - **Operator visibility**: `x-router-stage`, `x-router-shadow`, `x-router-switch` and `x-router-target` response headers; `route_decision` gains stage, target, would-switch/applied, gates, estimates and context tokens; `claude-router state` prints stage residency in three-model mode; `/v1/router/state` reports the active mode.
 - New Prometheus families `claude_router_three_model_total{outcome,provider}`, `claude_router_cost_microusd_total{provider,model,purpose}` and `claude_router_context_tokens`; persisted request records gain `cost_usd` and `context_tokens`.
+- `claude-router configure` and `npm run setup` accept an optional MiniMax key (hidden prompt, or `CLAUDE_ROUTER_MINIMAX_KEY` in non-interactive environments). The provider block is written only when a key exists, and a configure run preserves unrelated config sections.
 
 ### Changed
 
@@ -34,7 +35,7 @@ Opt-in three-model release. The major version marks the new routing state machin
 
 ### Evidence
 
-- `npm test`: 188 tests, 0 failures. New coverage includes provider adaptation, peak/off-peak pricing and switch cost, conservative stage inference, MiniMax first-request routing, stage-boundary return to DeepSeek, shadow decisions and shadow exit, budget refusal and `count_tokens` exemption, stall-driven switching with residency, the switch-per-stage cap, failed-switch return/cooldown, and priced usage export.
+- `npm test`: 189 tests, 0 failures. New coverage includes provider adaptation, peak/off-peak pricing and switch cost, conservative stage inference, MiniMax first-request routing, stage-boundary return to DeepSeek, shadow decisions and shadow exit, budget refusal and `count_tokens` exemption, stall-driven switching with residency, the switch-per-stage cap, failed-switch return/cooldown, priced usage export, and optional MiniMax key handling in setup/configure.
 - No live MiniMax request was made: this installation has no MiniMax key. The adapter is exercised against a local Anthropic-compatible mock; provider-specific field rules follow the MiniMax Anthropic API documentation captured on 2026-12-08. Treat P0 as complete only after the real endpoint smoke test.
 
 ## [1.6.3] - 2026-12-01

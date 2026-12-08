@@ -290,11 +290,12 @@ This writes nothing. It shows the data directory, settings path, managed changes
 npm run setup -- --apply
 ```
 
-You will be prompted for the Kimi and DeepSeek keys. Input is hidden. Existing keys are kept if you press Enter. In non-interactive environments, provide:
+You will be prompted for the Kimi and DeepSeek keys. Input is hidden. Existing keys are kept if you press Enter. The MiniMax key is optional — press Enter to skip it; it is written only when provided. In non-interactive environments, provide:
 
 ```bash
 export CLAUDE_ROUTER_KIMI_KEY="..."
 export CLAUDE_ROUTER_DEEPSEEK_KEY="..."
+export CLAUDE_ROUTER_MINIMAX_KEY="..."   # optional
 npm run setup -- --apply
 ```
 
@@ -303,6 +304,7 @@ PowerShell:
 ```powershell
 $env:CLAUDE_ROUTER_KIMI_KEY = "..."
 $env:CLAUDE_ROUTER_DEEPSEEK_KEY = "..."
+$env:CLAUDE_ROUTER_MINIMAX_KEY = "..."   # optional
 npm run setup -- --apply
 ```
 

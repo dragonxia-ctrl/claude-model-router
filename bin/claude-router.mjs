@@ -22,8 +22,9 @@ import { doctorExitCode } from '../scripts/lib/doctor.mjs';
 import { controlRequest } from '../scripts/router-control.mjs';
 
 const PROVIDERS = [
-  { name: 'kimi', label: 'Kimi', env: 'CLAUDE_ROUTER_KIMI_KEY' },
-  { name: 'deepseek', label: 'DeepSeek', env: 'CLAUDE_ROUTER_DEEPSEEK_KEY' },
+  { name: 'kimi', label: 'Kimi', env: 'CLAUDE_ROUTER_KIMI_KEY', required: true },
+  { name: 'deepseek', label: 'DeepSeek', env: 'CLAUDE_ROUTER_DEEPSEEK_KEY', required: true },
+  { name: 'minimax', label: 'MiniMax', env: 'CLAUDE_ROUTER_MINIMAX_KEY', required: false },
 ];
 
 function parseFlags(argv) {
@@ -119,7 +120,9 @@ async function collectKeys(existingConfig) {
     const existing = existingConfig?.providers?.[provider.name]?.apiKey || '';
     let value = (process.env[provider.env] || '').trim();
     if (!value && process.stdin.isTTY) {
-      const suffix = existing ? ' [Enter to keep existing]' : '';
+      const suffix = existing
+        ? ' [Enter to keep existing]'
+        : provider.required === false ? ' (optional — press Enter to skip)' : '';
       value = (await readSecret(`${provider.label} API key${suffix}: `)).trim();
     }
     keys[provider.name] = value || existing;
@@ -161,14 +164,15 @@ async function installCommand(flags) {
   });
   const port = plannedConfig.router.port;
   const patch = planSettingsPatch(currentSettings, { port, helperCommand });
-  const missing = PROVIDERS.filter(provider => !plannedConfig.providers[provider.name].apiKey);
+  const missing = PROVIDERS.filter(provider => provider.required !== false
+    && !plannedConfig.providers[provider.name]?.apiKey);
 
   printHeader(apply ? 'Installing' : 'Install plan (dry run — nothing will be written)');
   console.log(`Data directory: ${dataDir}`);
   console.log(`Claude settings: ${settingsFile}`);
   console.log(`Runtime: ${runtime}${start ? ' (will build and start the container)' : ''}`);
   console.log(`Local router: http://127.0.0.1:${port}`);
-  console.log(`Provider keys: ${PROVIDERS.map(provider => `${provider.name}=${plannedConfig.providers[provider.name].apiKey ? 'configured' : 'missing'}`).join(', ')}`);
+  console.log(`Provider keys: ${PROVIDERS.map(provider => `${provider.name}=${plannedConfig.providers[provider.name]?.apiKey ? 'configured' : provider.required === false ? 'not set (optional)' : 'missing'}`).join(', ')}`);
   printChanges(patch.changes);
 
   if (!apply) {
@@ -386,7 +390,7 @@ Commands:
   install --apply  Write config, patch settings with backups, start Docker
   uninstall        Show a dry-run uninstall plan
   uninstall --apply  Stop router and restore router-managed Claude settings
-  configure        Update provider API keys and restart the container
+  configure        Update provider API keys (MiniMax optional) and restart the container
   token-helper     Generate only the local token helper; do not change settings
   status           Show router health
   version          Show CLI and running router version plus the latest release
