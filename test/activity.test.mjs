@@ -33,15 +33,6 @@ test('the most recently started request wins and the older one resumes', () => {
   assert.equal(activity.stateAt(at('2026-11-26T08:01:01.000Z')), 'idle');
 });
 
-test('MiniMax requests are recorded like the other providers', () => {
-  const activity = createActivity();
-  route(activity, 'design', 'minimax', '2026-11-26T08:00:00.000Z');
-  complete(activity, 'design', 4000);
-  assert.equal(activity.stateAt(at('2026-11-26T08:00:03.000Z')), 'minimax');
-  assert.deepEqual(activity.cells({ now: at('2026-11-26T08:00:02.000Z'), cellMs: 2000, count: 2 })
-    .map(cell => cell.model), ['minimax', 'minimax']);
-});
-
 test('auxiliary requests never count as model work', () => {
   const activity = createActivity();
   route(activity, 'count', 'deepseek', '2026-11-26T08:00:00.000Z');

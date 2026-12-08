@@ -85,7 +85,6 @@ function tokenTotal(tokens: TokenCounts): number {
 export function modelLabel(model: string): string {
   const id = model.toLowerCase()
   if (id.includes('deepseek')) return 'DeepSeek'
-  if (id.includes('minimax')) return 'MiniMax'
   if (id.includes('kimi')) return 'Kimi'
   return model
 }
@@ -112,7 +111,7 @@ function percentage(value: number, total: number): string {
 // One row per model, the first prefixed by `label` and the rest aligned under
 // its model column. Percentages are shares within this one set of rows.
 function formatRows(models: ModelBucket[], label: string): string[] {
-  const preferred = ['DeepSeek', 'MiniMax', 'Kimi']
+  const preferred = ['DeepSeek', 'Kimi']
   const ordered = [...models].sort((a, b) => {
     const aIndex = preferred.indexOf(modelLabel(a.model))
     const bIndex = preferred.indexOf(modelLabel(b.model))
@@ -199,11 +198,9 @@ export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) {
       const models = new Map<string, ModelBucket>()
-      // This plugin belongs to the DeepSeek/MiniMax/Kimi router. Keep all
-      // three models visible, including an explicit zero when one was not
-      // selected.
+      // This plugin belongs to the DeepSeek/Kimi router. Keep both models
+      // visible, including an explicit zero when one was not selected.
       bucketFor(models, 'deepseek-flash')
-      bucketFor(models, 'MiniMax-M4')
       bucketFor(models, 'kimi-k3.1-pro')
       active = { turnId: e.turnId, models }
     }

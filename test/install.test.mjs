@@ -175,31 +175,6 @@ test('config builder preserves existing keys and rotates an invalid token', () =
   assert.ok(buildHelperCommand('/tmp/local-token.mjs').includes('local-token.mjs'));
 });
 
-test('minimax is optional and is written only when a key exists', () => {
-  const existing = {
-    router: { host: '127.0.0.1', port: 17861, token: 'a'.repeat(64) },
-    providers: {
-      kimi: { baseUrl: 'https://k.example', model: 'k', apiKey: 'existing-kimi' },
-      deepseek: { baseUrl: 'https://d.example', model: 'd', apiKey: 'existing-deepseek' },
-    },
-    telemetry: { persist: true, directory: '/tmp/router-telemetry' },
-  };
-  const without = buildConfig({ existing, providerKeys: { kimi: '', deepseek: '' } });
-  assert.equal(without.providers.minimax, undefined);
-  assert.deepEqual(without.telemetry, existing.telemetry, 'unrelated config sections survive a configure run');
-
-  const configured = buildConfig({
-    existing,
-    providerKeys: { kimi: '', deepseek: '', minimax: 'mm-key' },
-  });
-  assert.equal(configured.providers.minimax.apiKey, 'mm-key');
-  assert.equal(configured.providers.minimax.baseUrl, 'https://api.minimax.io/anthropic');
-  assert.equal(configured.providers.minimax.model, 'MiniMax-M4');
-
-  const kept = buildConfig({ existing: configured, providerKeys: { kimi: '', deepseek: '' } });
-  assert.equal(kept.providers.minimax.apiKey, 'mm-key', 'an existing minimax key is preserved');
-});
-
 test('missing configuration returns null without throwing', t => {
   const { dataDir } = fixture(t);
   assert.equal(readConfigIfExists(path.join(dataDir, 'config.json')), null);

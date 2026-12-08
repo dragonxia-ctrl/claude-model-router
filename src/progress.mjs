@@ -200,14 +200,12 @@ export function analyzeRecoveryWindow(messages, startIndex, windowToolCalls = 24
   let successfulMutations = 0;
   let verificationCalls = 0;
   let trailingFailures = 0;
-  let lastToolKind = null;
   const mutationCounts = new Map();
   const errorCounts = new Map();
 
   for (const event of recent) {
     if (event.type === 'use') {
       toolCalls += 1;
-      lastToolKind = event.kind;
       if (event.kind === 'read') readOnlyCalls += 1;
       if (event.kind === 'verification') verificationCalls += 1;
       if (event.kind === 'mutating') {
@@ -239,11 +237,7 @@ export function analyzeRecoveryWindow(messages, startIndex, windowToolCalls = 24
     successfulMutations,
     verificationCalls,
     trailingFailures,
-    lastToolKind,
     repeatedErrorGroups: [...errorCounts.values()].filter(count => count >= 2).length,
-    // The identities, not just the count, let the three-model policy tell a
-    // repeated blocker (same signature, no new evidence) from a new failure.
-    errorGroupKeys: [...errorCounts.keys()],
     maxMutationRepeats: Math.max(0, ...mutationCounts.values()),
     failureRate: toolCalls ? failedResults / toolCalls : 0,
   };

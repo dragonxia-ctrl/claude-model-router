@@ -14,11 +14,6 @@
       "baseUrl": "https://api.deepseek.com/anthropic",
       "model": "deepseek-flash",
       "apiKey": "REPLACE_WITH_YOUR_DEEPSEEK_API_KEY"
-    },
-    "minimax": {
-      "baseUrl": "https://api.minimax.io/anthropic",
-      "model": "MiniMax-M4",
-      "apiKey": "REPLACE_WITH_YOUR_MINIMAX_API_KEY"
     }
   },
   "routing": {
@@ -27,17 +22,6 @@
     "triageConfidence": 0.8,
     "triageTimeoutMs": 8000,
     "triageMaxInputChars": 6000,
-    "threeModel": {
-      "enabled": false,
-      "shadow": true,
-      "minStageRequests": 3,
-      "maxSwitchesPerStage": 1,
-      "maxCostPerTask": null,
-      "maxCallsPerTask": null,
-      "switchCooldownRequests": 8,
-      "probationRequests": 2,
-      "stallConfirmations": 2
-    },
     "deescalation": {
       "enabled": true,
       "minKimiRequests": 4,

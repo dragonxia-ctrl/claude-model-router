@@ -66,7 +66,7 @@ Only hashes are retained in router memory. Raw task text and the session UUID ar
 
 `src/classifier.mjs` first handles explicit provider selection: a leading `[kimi]`/`[deepseek]` marker, a leading `force`/`强制` command, or a model alias (`kimi*`, `claude-opus*`, `claude-fable*` select Kimi; `deepseek*`, `claude-haiku*` select DeepSeek). Ordinary prose such as “use kimi” is not an instruction. It then combines benchmark-advantage text rules with progress-based escalation. If no rule matches, DeepSeek is selected and the task becomes a semantic-triage candidate.
 
-Benchmark text heuristics and semantic triage apply only to interactive streaming requests (`stream: true`); auxiliary non-streaming calls do not use those text rules or triage. Progress escalation and media capability checks still apply to either kind. An actual video media block is the only hard capability requirement; MiniMax M4 and Kimi both accept video, while DeepSeek does not. An image block or a text mention of video does not lock routing.
+Benchmark text heuristics and semantic triage apply only to interactive streaming requests (`stream: true`); auxiliary non-streaming calls do not use those text rules or triage. Progress escalation and media capability checks still apply to either kind. An actual video media block is the only hard Kimi-only capability; an image block or a text mention of video does not lock routing.
 
 ### Progress analysis
 
@@ -91,10 +91,6 @@ Resolution order:
 
 `src/deescalation.mjs` defines recovery gates, probe failure classes, probation, relapse confirmation, and capped exponential backoff. `src/progress.mjs` supplies a recent tool-activity window separate from cumulative escalation statistics. Probe outcomes are committed only after upstream completion: failed DeepSeek probes return to Kimi with a class-specific response (availability failures do not consume the quality attempt budget), while enough successful probes enter a post-probe probation window. Only `probationRequests` consecutive clean requests establish a recovered DeepSeek state and reset the attempt backoff; a failed probation or later relapse inherits the previous attempt count. Chronic tasks also need consecutive clean recovery checkpoints before probing. `src/latency.mjs` keeps process-wide per-provider generation-speed and TTFB baselines; it only influences routing when the optional latency checkpoint is enabled. Hard capability requirements and explicit selections take precedence. Preview and token counting do not commit state.
 
-### Three-model mode
-
-`routing.threeModel.enabled` selects `src/three-model.mjs` instead of `src/decision-engine.mjs`. It keeps the same per-task key and response shape, but its state is `model × stage × blocker evidence × budget × context`. `src/stage.mjs` infers `locate`, `local_edit`, `design`, `terminal_diag`, `verify` or `unknown` from task text and the recent tool window; `src/budget.mjs` reserves and settles per-task cost; `src/pricing.mjs` prices tokens, cache reads/writes and the one-off cache rebuild when a switch changes model or effort. `src/providers.mjs` owns provider capabilities and the MiniMax/Kimi request adapters. A switch requires a stage change or confirmed stall plus residency, per-stage switch budget, cooldown, and budget gates; a switch enters probation, and a failed switch returns to the previous model. Shadow mode records the decision without applying it. The two-model engine is untouched and remains the default.
-
 ### Semantic triage
 
 `src/semantic.mjs` sends only the selected task text, truncated to `triageMaxInputChars`, to DeepSeek. The request uses:
@@ -110,7 +106,7 @@ Thinking is disabled deliberately: allowing the classifier to think can consume 
 
 For a DeepSeek target or a provider switch, `src/sanitize.mjs` removes `redacted_thinking` blocks; a provider switch also removes provider-bound `thinking` blocks. On every DeepSeek request it guarantees a `thinking` block on every assistant turn: an existing block is preserved, a plain-string turn becomes a thinking + text block array, and a tool-only or replayed turn receives an empty placeholder. DeepSeek's thinking mode rejects a tool-use history when any assistant turn lacks that block.
 
-`src/upstream.mjs` forwards the rewritten request to `${baseUrl}/v1/messages` or the token-count endpoint, sets provider authentication, propagates cancellation, and streams response bytes unchanged. A side-channel usage tap extracts token counters without retaining response text or altering SSE. `src/providers.mjs` then applies the target provider's hard field rules: MiniMax M4 drops `thinking: {type:"disabled"}`, non-`auto` `tool_choice`, and ignored sampling/context fields; Kimi translates `output_config.effort` to `reasoning_effort`. Router metadata is returned in `x-router-provider`, `x-router-source`, and, in three-model mode, `x-router-stage`, `x-router-shadow`, `x-router-switch` and `x-router-target`.
+`src/upstream.mjs` forwards the rewritten request to `${baseUrl}/v1/messages` or the token-count endpoint, sets provider authentication, propagates cancellation, and streams response bytes unchanged. A side-channel usage tap extracts token counters without retaining response text or altering SSE. Router metadata is returned in `x-router-provider` and `x-router-source` response headers.
 
 ### Side channels
 
@@ -166,4 +162,4 @@ Non-secret runtime state lives beside the config: `router.log`, `version-cache.j
 - a guarantee that a benchmark category predicts every individual task;
 - hiding the fact that prompts leave the local machine.
 
-Only DeepSeek, MiniMax and Kimi are currently supported.
+Only DeepSeek and Kimi are currently supported.

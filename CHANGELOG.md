@@ -6,62 +6,9 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 ## [Unreleased]
 
-## [2.0.1] - 2026-12-08
-
-Runtime-audit release. No configuration key changes.
-
-### Changed
-
-- A task whose text mentions a terminal/environment failure is no longer pinned to Kimi after a clean verification. Once the most recent verification succeeds with no failed verification in the recovery window, the stage becomes `verify` and the ordinary stage policy can return the task to DeepSeek. Failing terminal evidence still takes precedence.
-- `route_decision` now records `purpose`, `interactive`, `stageReasons`, `stageSignals`, `threeModelTransition`, `stageChanged`, `stalled` and `stallStreak`. These make an `unknown` stage attributable to an auxiliary request, weak text, or missing tool evidence without logging prompts.
-- `request_complete` now carries `time`, `retryAfterMs` and `upstreamRequestId`; persisted records carry `retry_after_ms` and `upstream_request_id`. A 429 can be diagnosed from the log without reading provider bodies.
-
-### Fixed
-
-- Three-model responses no longer emit a `deescalation_probe_outcome` line for every request. State transitions and failures emit `provider_observation`; successful requests remain represented by `request_complete`. The two-model probe event is unchanged.
-- The preview endpoint and `route_decision` expose the same stage reasons and bounded signals used by the decision.
-
-### Evidence
-
-- `npm test`: 194 tests, 0 failures. New coverage includes a clean verification releasing a `terminal_diag` task from Kimi and three-model 429 observations carrying `retry-after` and upstream request id.
-- Live audit before the change: 255 requests in the current process — DeepSeek 199, Kimi 37, MiniMax 19; 94 of 103 `unknown` decisions were non-streaming auxiliary calls; one `terminal_diag` task served 37 Kimi requests and produced two 429s while the same task showed 17 successful mutations and zero failed verifications.
-
-## [2.0.0] - 2026-12-08
-
-Opt-in three-model release. The major version marks the new routing state machine; default behavior is unchanged, the established two-model engine remains the default, and no existing configuration key changes meaning. Enable the new policy only after configuring a MiniMax key and reviewing the shadow decision log.
-
-### Fixed
-
-- The status line activity strip now records and names MiniMax as a third provider (`M` and green in the default palette) instead of dropping MiniMax `route_decision` records. The usage probe labels MiniMax usage and seeds an explicit zero row, so all three router models stay visible in the turn footer and `/router-usage`.
-- A terminal too narrow for the activity strip now omits the strip instead of forcing four cells and overflowing the status row.
-
-### Added
-
-- **Three-model stage routing** (`routing.threeModel.enabled`, default `false`): DeepSeek, MiniMax M4 and Kimi K3.1 Pro behind the same three-node directed graph. The policy infers `locate`, `local_edit`, `design`, `terminal_diag`, `verify` or `unknown` from task text and recent tool evidence, then chooses the stage's preferred model. `unknown` keeps the current model, and a new task may open directly on MiniMax or Kimi without spending a DeepSeek request first.
-- **Switch gates instead of per-request score chasing.** A switch requires a configured target, a real stage change or confirmed stall, stage residency for stall-driven moves, at most `maxSwitchesPerStage` moves in a stage, budget for the target request plus the cache-rebuild penalty, and an unexpired per-edge cooldown. A switch enters probation; a failed switch returns to the previous model and backs off the failed edge (`8`, `16`, ... capped at 32 requests). Shadow mode (`shadow: true`, the default when enabled) records the target and gates without changing the route.
-- **Cache-aware switch cost** in `src/pricing.mjs`: the one-off prefill penalty is `contextTokens × (input-miss price + cache-write price)`, using the 2026-12-08 list prices. DeepSeek peak/off-peak hours, Kimi 5-minute/1-hour cache writes, and MiniMax's automatic cache are priced explicitly.
-- **Per-task budget ledger** (`routing.threeModel.maxCostPerTask`, `maxCallsPerTask`, both `null` by default): reservations are taken before each main request and settled from upstream usage. A cap breach returns `429 budget_exceeded` before the upstream call. `count_tokens` and preview never spend budget.
-- **MiniMax Anthropic adapter**: use the host that matches the key's region — `https://api.minimax.io/anthropic` for global keys or `https://api.minimax.cn/anthropic` for China keys — with `MiniMax-M4`. The adapter strips `thinking: {type:"disabled"}` (a 400 on M4), non-`auto` `tool_choice`, and the ignored sampling/context fields; preserves `output_config.effort`. Kimi translates `output_config.effort` to `reasoning_effort`. Cross-provider history still drops foreign thinking blocks and keeps tool-use/result pairing.
-- **Operator visibility**: `x-router-stage`, `x-router-shadow`, `x-router-switch` and `x-router-target` response headers; `route_decision` gains stage, target, would-switch/applied, gates, estimates and context tokens; `claude-router state` prints stage residency in three-model mode; `/v1/router/state` reports the active mode.
-- New Prometheus families `claude_router_three_model_total{outcome,provider}`, `claude_router_cost_microusd_total{provider,model,purpose}` and `claude_router_context_tokens`; persisted request records gain `cost_usd` and `context_tokens`.
-- `claude-router configure` and `npm run setup` accept an optional MiniMax key (hidden prompt, or `CLAUDE_ROUTER_MINIMAX_KEY` in non-interactive environments). The provider block is written only when a key exists, and a configure run preserves unrelated config sections.
-
-### Changed
-
-- `providers.minimax` is accepted and validated when present; `kimi` and `deepseek` remain required for compatibility. Provider-specific `pricing` and `capabilities` overrides are accepted.
-- Video is no longer described as Kimi-only: MiniMax M4 accepts video through its Anthropic-compatible endpoint, so the hard capability selects the first configured video-capable provider.
-- Explicit selection accepts `[minimax]`, `force minimax`, and model ids beginning with `minimax`.
-- The three-model policy does not call semantic triage: stage rules and executable evidence are the signal. The two-model engine keeps triage unchanged.
-
 ### Documentation
 
-- README.md and README.zh-CN.md replace the architecture and state-machine diagrams with four separately rendered mathematical-model figures, Markdown equations, and price, break-even, switch-gate and sample-size tables. The section explicitly separates the proposed v7 checkpoint-evidence model from v2.0.0 production behavior; `docs/model/render-figures.mjs` regenerates the dependency-free SVGs.
-- The READMEs, `docs/routing-policy.md`, `docs/architecture.md`, `docs/security.md` and `config/config.example.json` document the three-model mode, its gate and budget settings, the provider adapters and the MiniMax key requirement.
-
-### Evidence
-
-- `npm test`: 192 tests, 0 failures. New coverage includes provider adaptation, peak/off-peak pricing and switch cost, conservative stage inference, MiniMax first-request routing, stage-boundary return to DeepSeek, shadow decisions and shadow exit, budget refusal and `count_tokens` exemption, stall-driven switching with residency, the switch-per-stage cap, failed-switch return/cooldown, priced usage export, optional MiniMax key handling in setup/configure, MiniMax activity/status rendering, and the narrow-terminal strip fallback.
-- A live smoke test against MiniMax M4 through the China endpoint (`https://api.minimax.cn/anthropic`) returned HTTP 200 with text and usage. A streaming design-stage request with `shadow:false` also returned 200 from `MiniMax-M4` (`source=three_model_initial`, `stage=design`). A key issued for the global endpoint uses `https://api.minimax.io/anthropic`; a region-mismatched host returns 401. The adapter's field rules follow the MiniMax Anthropic API documentation captured on 2026-12-08.
+- README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.
 
 ## [1.6.3] - 2026-12-01
 

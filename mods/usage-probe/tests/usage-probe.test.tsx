@@ -65,7 +65,7 @@ test('mixed DeepSeek/Kimi usage is placed above the original footer', async ($, 
   expect(answer.text).toContain('Output: 100')
 })
 
-test('a one-model turn reports an explicit zero for the unused models', async ($, on) => {
+test('a one-model turn reports an explicit zero for the other model', async ($, on) => {
   stubSession(on)
   on('turn.step', async function* (_$: unknown, e: { turnId: string; index: number; model: string }) {
     return {
@@ -84,35 +84,8 @@ test('a one-model turn reports an explicit zero for the unused models', async ($
   const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
   const rendered = JSON.stringify(await ui.drawn())
   expect(rendered).toContain('DeepSeek 120 tok · 100% tok')
-  expect(rendered).toContain('MiniMax  0 tok · 0% tok')
   expect(rendered).toContain('Kimi     0 tok · 0% tok')
   expect(rendered).not.toContain('Session')
-  await ui.unmount()
-})
-
-test('MiniMax usage is labeled and kept separate from the other models', async ($, on) => {
-  stubSession(on)
-  on('turn.step', async function* (_$: unknown, e: { turnId: string; index: number; model: string }) {
-    return {
-      turnId: e.turnId,
-      index: e.index,
-      answer: 'ok',
-      toolUses: [],
-      stopReason: 'end_turn',
-      usage: { input_tokens: 100, output_tokens: 50, cache_read_input_tokens: 100, cache_creation_input_tokens: 50, model: e.model },
-    }
-  })
-  await $.turn.start({ turnId: 'turn-1', text: 'test' })
-  await completeStep($, { turnId: 'turn-1', index: 0, model: 'MiniMax-M4' })
-  await $.turn.complete({ turnId: 'turn-1', answer: 'done', durationMs: 3000, isAborted: false, reason: 'answer' })
-
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const drawn = await ui.drawn()
-  const rendered = JSON.stringify(drawn)
-  expect(rendered).toContain('MiniMax  300 tok · 100% tok')
-  expect(rendered).toContain('DeepSeek 0 tok · 0% tok')
-  expect(rendered.indexOf('DeepSeek')).toBeLessThan(rendered.indexOf('MiniMax'))
-  expect(rendered.indexOf('MiniMax')).toBeLessThan(rendered.indexOf('Kimi'))
   await ui.unmount()
 })
 

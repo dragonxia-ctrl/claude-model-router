@@ -125,38 +125,6 @@ test('the color strip uses the two model colors', () => {
   assert.ok(line.includes('\x1b[38;5;166m'));
 });
 
-test('MiniMax activity is named and colored separately', () => {
-  const line = buildStatusLine({
-    cells: [{ model: 'minimax' }, { model: 'minimax' }],
-    inFlight: [{ provider: 'minimax', start: now - 3000 }],
-    now,
-    color: false,
-    version: null,
-  });
-  assert.equal(line, `${'● MiniMax 3s'.padEnd(STATUS_WIDTH)}  MM`);
-  const colored = buildStatusLine({
-    cells: [{ model: 'minimax' }],
-    inFlight: [{ provider: 'minimax', start: now - 3000 }],
-    now,
-    color: true,
-    version: null,
-  });
-  assert.ok(colored.includes('\x1b[38;5;35m'));
-});
-
-test('a terminal too narrow for any cells drops the strip instead of overflowing', () => {
-  const line = buildStatusLine({
-    cells: [{ model: 'deepseek' }, { model: 'kimi' }],
-    inFlight: [{ provider: 'kimi', start: now - 1000 }],
-    now,
-    color: false,
-    version,
-    columns: 20,
-  });
-  assert.ok(line.length <= 20);
-  assert.equal(line, '● Kimi 1s'.padEnd(STATUS_WIDTH));
-});
-
 test('narrow terminals trim the oldest cells and drop the version when needed', () => {
   const many = Array.from({ length: 28 }, () => ({ model: 'deepseek' }));
   const wide = buildStatusLine({

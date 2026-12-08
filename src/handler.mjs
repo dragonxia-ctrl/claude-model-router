@@ -6,9 +6,6 @@ import { health, models } from './views.mjs';
 import { liveHealth, readinessHealth, deepHealth } from './health.mjs';
 import { ROUTER_VERSION } from './version.mjs';
 import { createDecisionEngine } from './decision-engine.mjs';
-import { createThreeModelPolicy, threeModelSettings } from './three-model.mjs';
-import { createBudgetLedger } from './budget.mjs';
-import { adaptBodyForProvider, providerRank } from './providers.mjs';
 import { createTelemetry } from './telemetry.mjs';
 import { createLatencyTracker } from './latency.mjs';
 import { sessionTagFor } from './session.mjs';
@@ -23,7 +20,6 @@ export function createHandler(configSource, options = {}) {
       ...(options.telemetryOptions || {}),
     });
   const latencyTracker = options.latencyTracker || createLatencyTracker(getConfig, { now: options.now });
-  const budgetLedger = options.budgetLedger || createBudgetLedger({ now: options.now });
   const engine = createDecisionEngine(getConfig, {
     ...options,
     latencyTracker,
@@ -42,13 +38,8 @@ export function createHandler(configSource, options = {}) {
       options.onTriage?.(record);
     },
   });
-  const threeModelEngine = createThreeModelPolicy(getConfig, {
-    ...options,
-    budgetLedger,
-  });
   const handler = async (req, res) => {
     const requestId = randomUUID();
-    let reservation = null;
     try {
       const url = new URL(req.url, 'http://localhost');
       const pathname = url.pathname;
@@ -98,9 +89,7 @@ export function createHandler(configSource, options = {}) {
       }
       if (req.method === 'GET' && pathname === '/v1/models') { json(res, 200, models(getConfig())); return; }
       if (req.method === 'GET' && pathname === '/v1/router/state') {
-        const threeModelMode = getConfig().routing?.threeModel?.enabled === true;
-        const active = threeModelMode ? threeModelEngine : engine;
-        json(res, 200, { mode: threeModelMode ? 'three_model' : 'two_model', states: active.routingState() });
+        json(res, 200, { states: engine.routingState() });
         return;
       }
       if (req.method === 'POST' && pathname === '/v1/router/deescalate') {
@@ -111,15 +100,13 @@ export function createHandler(configSource, options = {}) {
           error(res, 400, 'invalid_request_error', 'Provide conversationKey or {"all":true}');
           return;
         }
-        const threeModelMode = getConfig().routing?.threeModel?.enabled === true;
-        const active = threeModelMode ? threeModelEngine : engine;
-        const changed = active.requestDeescalation({ conversationKey, all });
+        const changed = engine.requestDeescalation({ conversationKey, all });
         console.log(JSON.stringify({
           event: 'deescalation_requested', time: new Date().toISOString(),
-          all, conversationKey: conversationKey || null, changed: changed.length, mode: threeModelMode ? 'three_model' : 'two_model',
+          all, conversationKey: conversationKey || null, changed: changed.length,
         }));
         if (!all && changed.length === 0) {
-          error(res, 404, 'not_found_error', 'No active state for this conversation');
+          error(res, 404, 'not_found_error', 'No active Kimi state for this conversation');
           return;
         }
         json(res, 200, { ok: true, changed: changed.length, conversationKeys: changed });
@@ -135,10 +122,7 @@ export function createHandler(configSource, options = {}) {
       // Claude model id); it is replaced with the provider model below.
       const requestedModel = typeof body.model === 'string' ? body.model : null;
       const isPreview = pathname === '/v1/router/preview';
-      const purpose = pathname === '/v1/messages/count_tokens' ? 'count_tokens' : 'main';
-      const threeModelMode = getConfig().routing?.threeModel?.enabled === true;
-      const activeEngine = threeModelMode ? threeModelEngine : engine;
-      const { decision, previousProvider, config, state, transition, checkpoint, audit, quote } = await activeEngine.resolve(body, {
+      const { decision, previousProvider, config, state, transition, checkpoint, audit } = await engine.resolve(body, {
         semantic: pathname === '/v1/messages' || isPreview,
         session,
       });
@@ -147,57 +131,29 @@ export function createHandler(configSource, options = {}) {
         json(res, 200, {
           provider: decision.provider, model: provider.model,
           reason: decision.reason, source: decision.source, stats: decision.stats || null,
-          stage: decision.stage || null,
-          stageConfidence: decision.stageConfidence ?? null,
-          stageReasons: decision.stageReasons || null,
-          stageSignals: decision.stageSignals || null,
-          threeModel: decision.threeModel || null,
         });
         return;
       }
       if (!provider.apiKey) {
         error(res, 503, 'configuration_error', `${provider.name} key missing; run claude-router configure`); return;
       }
-      if (pathname === '/v1/messages' && quote && quote.budgetOk === false) {
-        const reason = audit?.budget?.reason || 'budget_exceeded';
-        error(res, 429, reason, threeModelMode
-          ? 'Automatic routing stopped: the task exceeded its configured cost or call budget.'
-          : 'Request exceeded the configured budget.');
-        return;
-      }
-      if (pathname === '/v1/messages' && quote) {
-        const settings = threeModelSettings(config);
-        const budgetKey = `${decision.conversationKey ?? ''}\u0000${decision.taskKey ?? ''}`;
-        const reserved = budgetLedger.reserve(budgetKey, {
-          costUsd: (quote.usd || 0) + (quote.switchUsd || 0),
-          calls: 1,
-          maxCostUsd: settings.maxCostPerTask ?? null,
-          maxCalls: settings.maxCallsPerTask ?? null,
-        });
-        if (!reserved.ok) {
-          error(res, 429, reserved.reason, `Automatic routing stopped: ${reserved.reason}.`);
-          return;
-        }
-        reservation = reserved.reservation;
-      }
       if (pathname === '/v1/messages') {
         body = sanitizeForProvider(body, previousProvider, decision.provider);
-        activeEngine.remember(decision, state);
+        engine.remember(decision, state);
       }
-      body = adaptBodyForProvider(body, decision.provider, provider);
+      body.model = provider.model;
       const blockers = transition?.blockers ?? audit?.entryBlockers ?? null;
       const route = {
         selectedProvider: provider.name,
         source: decision.source,
         previousProvider: previousProvider || null,
-        escalated: Boolean(previousProvider && previousProvider !== provider.name
-          && providerRank(provider.name) > providerRank(previousProvider)),
-        deescalationOutcome: pathname === '/v1/messages' && !threeModelMode ? transition?.outcome || null : null,
-        deescalationFailureClass: threeModelMode ? null : transition?.failureClass || null,
+        escalated: Boolean(previousProvider && previousProvider !== provider.name && provider.name === 'kimi'),
+        deescalationOutcome: pathname === '/v1/messages' ? transition?.outcome || null : null,
+        deescalationFailureClass: transition?.failureClass || null,
         deescalationCheckpoint: checkpoint || null,
         // Keep the checkpoint's own outcome separate from the observed probe
         // outcome that replaces `deescalationOutcome` after the response.
-        deescalationCheckpointOutcome: pathname === '/v1/messages' && !threeModelMode ? transition?.outcome || null : null,
+        deescalationCheckpointOutcome: pathname === '/v1/messages' ? transition?.outcome || null : null,
         deescalationEntryClean: audit?.entryClean ?? null,
         deescalationBlockers: blockers,
         deescalationHealth: audit?.health ?? null,
@@ -211,34 +167,14 @@ export function createHandler(configSource, options = {}) {
         probation: state?.probation === true,
         probationClean: state?.probationClean ?? 0,
         probationReady: state?.probationReady === true,
-        threeModelMode,
-        stage: decision.stage ?? null,
-        stageConfidence: decision.stageConfidence ?? null,
-        threeModelTarget: decision.threeModel?.target ?? null,
-        threeModelWouldSwitch: decision.threeModel?.wouldSwitch ?? null,
-        threeModelSwitched: decision.threeModel?.switched ?? null,
-        threeModelShadow: decision.threeModel?.shadow ?? null,
-        threeModelReview: decision.threeModel?.reviewReason ?? null,
-        threeModelOutcome: threeModelMode && pathname === '/v1/messages' ? transition?.outcome || null : null,
-        threeModelGates: decision.threeModel?.gates ?? null,
-        estimatedCostUsd: quote?.usd ?? null,
-        switchCostUsd: quote?.switchUsd ?? null,
-        contextTokens: quote?.contextTokens ?? null,
       };
       res.setHeader('x-router-provider', provider.name);
       res.setHeader('x-router-source', decision.source);
-      if (threeModelMode) {
-        res.setHeader('x-router-stage', decision.stage || 'unknown');
-        res.setHeader('x-router-shadow', String(decision.threeModel?.shadow === true));
-        res.setHeader('x-router-switch', decision.threeModel?.switched === true ? '1' : '0');
-        if (decision.threeModel?.target) res.setHeader('x-router-target', decision.threeModel.target);
-      }
       const latency = latencyTracker.snapshot();
       console.log(JSON.stringify({
         event: 'route_decision',
         time: new Date().toISOString(), requestId, provider: provider.name,
         model: provider.model, requestedModel, reason: decision.reason, source: decision.source,
-        purpose,
         stream: Boolean(body.stream), stats: decision.stats || null,
         conversationKey: decision.conversationKey, taskKey: decision.taskKey,
         session,
@@ -262,55 +198,18 @@ export function createHandler(configSource, options = {}) {
         probation: state?.probation === true,
         probationClean: state?.probationClean ?? 0,
         probationReady: state?.probationReady === true,
-        stage: decision.stage || null,
-        stageConfidence: decision.stageConfidence ?? null,
-        stageReasons: decision.stageReasons || null,
-        stageSignals: decision.stageSignals || null,
-        interactive: decision.interactive === true,
-        threeModelTarget: decision.threeModel?.target ?? null,
-        threeModelWouldSwitch: decision.threeModel?.wouldSwitch ?? null,
-        threeModelSwitched: decision.threeModel?.switched ?? null,
-        threeModelShadow: decision.threeModel?.shadow ?? null,
-        threeModelReview: decision.threeModel?.reviewReason ?? null,
-        threeModelTransition: threeModelMode && pathname === '/v1/messages' ? transition?.outcome || null : null,
-        stageChanged: decision.threeModel?.stageChanged ?? audit?.stageChanged ?? null,
-        stalled: decision.threeModel?.stalled ?? audit?.stalled ?? null,
-        stallStreak: decision.threeModel?.stallStreak ?? audit?.stallStreak ?? null,
-        threeModelGates: decision.threeModel?.gates ?? null,
-        estimatedCostUsd: quote?.usd ?? null,
-        switchCostUsd: quote?.switchUsd ?? null,
-        contextTokens: quote?.contextTokens ?? null,
         latencyPressure: latency.pressure,
         kimiTps: latency.kimiTps,
         deepseekTps: latency.deepseekTps,
       }));
       await forward({
-        req, res, body, provider, requestId, telemetry, route, config,
+        req, res, body, provider, requestId, telemetry, route,
         conversationKey: decision.conversationKey,
         taskKey: decision.taskKey,
-        purpose,
-        onOutcome: pathname === '/v1/messages' ? record => {
-          let observed = null;
-          try {
-            observed = activeEngine.observe(decision, record);
-          } finally {
-            if (reservation) {
-              const estimated = (quote?.usd || 0) + (quote?.switchUsd || 0);
-              // A successful response without usage is billed as its estimate;
-              // an error with no usage is not charged.
-              const actual = record.usage ? record.costUsd : record.outcome === 'success' ? estimated : 0;
-              budgetLedger.commit(reservation, actual);
-              reservation = null;
-            }
-          }
-          return observed;
-        } : null,
+        purpose: pathname === '/v1/messages/count_tokens' ? 'count_tokens' : 'main',
+        onOutcome: pathname === '/v1/messages' ? record => engine.observe(decision, record) : null,
       });
     } catch (err) {
-      if (reservation) {
-        budgetLedger.release(reservation, 0);
-        reservation = null;
-      }
       if (!res.headersSent) error(res, 400, 'invalid_request_error', err.message);
       else res.destroy(err);
     }

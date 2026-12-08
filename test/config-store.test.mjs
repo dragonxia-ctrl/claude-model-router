@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createConfigStore, loadConfig, normalizeConfig } from '../src/config-store.mjs';
+import { createConfigStore, loadConfig } from '../src/config-store.mjs';
 import { deescalationSettings } from '../src/deescalation.mjs';
 
 const valid = () => ({
@@ -195,29 +195,4 @@ test('the auto-update toggle and its paths are validated', t => {
   next.updates = { auto: false, launchdLabel: 'com.example.router' };
   fs.writeFileSync(file, JSON.stringify(next));
   assert.equal(loadConfig(file).updates.launchdLabel, 'com.example.router');
-});
-
-test('minimax is optional and three-model settings are range-checked', () => {
-  const next = valid();
-  next.providers.minimax = { baseUrl: 'https://mm.invalid', model: 'MiniMax-M4', apiKey: 'three' };
-  next.routing = {
-    threeModel: {
-      enabled: true, shadow: true, minStageRequests: 3,
-      maxSwitchesPerStage: 0, switchCooldownRequests: 0,
-      maxCostPerTask: 5, maxCallsPerTask: 200,
-    },
-  };
-  assert.doesNotThrow(() => normalizeConfig(next));
-
-  const badStage = valid();
-  badStage.routing = { threeModel: { minStageRequests: 0 } };
-  assert.throws(() => normalizeConfig(badStage), /minStageRequests/);
-
-  const badCost = valid();
-  badCost.routing = { threeModel: { maxCostPerTask: -1 } };
-  assert.throws(() => normalizeConfig(badCost), /maxCostPerTask/);
-
-  const badProvider = valid();
-  badProvider.providers.minimax = { model: 'MiniMax-M4', apiKey: 'three' };
-  assert.throws(() => normalizeConfig(badProvider), /providers\.minimax\.baseUrl/);
 });
