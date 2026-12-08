@@ -62,7 +62,7 @@ This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the 
 
 The router is not a quality oracle. This section describes the **proposed v7 checkpoint-evidence model**: use only observed evidence, estimate cost from measured cache state, and switch only when the cost model and every gate agree.
 
-> **Implementation boundary:** v2.0.0 implements the stage policy documented in [Routing policy](docs/routing-policy.md#three-model-stage-routing-opt-in). Multi-request cost, cache-TTL evidence, and the external paired acceptance harness below are design targets validated with an executable specification and mocks, not production behavior or measured model-quality gains.
+> **Implementation boundary:** v2.0.x implements the stage policy documented in [Routing policy](docs/routing-policy.md#three-model-stage-routing-opt-in). Multi-request cost, cache-TTL evidence, and the external paired acceptance harness below are design targets validated with an executable specification and mocks, not production behavior or measured model-quality gains.
 
 ### 1. Expected request cost
 

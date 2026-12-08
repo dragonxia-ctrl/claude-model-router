@@ -2,6 +2,14 @@ import { error } from './http-utils.mjs';
 import { createUsageTap } from './usage.mjs';
 import { costOfUsage } from './pricing.mjs';
 
+function parseRetryAfterMs(value) {
+  if (!value) return null;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.round(seconds * 1000));
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+
 export async function forward({
   req, res, body, provider, requestId, telemetry, route, config,
   conversationKey, taskKey, purpose = 'main', onOutcome,
@@ -12,6 +20,8 @@ export async function forward({
   let clientClosed = false;
   let status = 0;
   let ttfbMs = null;
+  let retryAfterMs = null;
+  let upstreamRequestId = null;
   let usage = null;
   let outcome = 'unknown';
   let failureKind = null;
@@ -39,6 +49,8 @@ export async function forward({
       ttfbMs,
       durationMs: Math.round(performance.now() - start),
       responseBytes,
+      retryAfterMs,
+      upstreamRequestId,
       usage,
       costUsd: cost?.usd ?? null,
       costBreakdown: cost?.breakdown ?? null,
@@ -53,6 +65,7 @@ export async function forward({
       console.error(JSON.stringify({ event: 'outcome_observer_error', requestId, message: err.message }));
     }
     if (observed?.outcome) {
+      const threeModelMode = route?.threeModelMode === true;
       record.route = {
         ...route,
         deescalationOutcome: observed.outcome,
@@ -60,22 +73,32 @@ export async function forward({
         deescalationBlockers: observed.blockers ?? route.deescalationBlockers ?? null,
         probation: observed.probation ?? route.probation ?? null,
       };
-      console.log(JSON.stringify({
-        event: 'deescalation_probe_outcome', time: new Date().toISOString(), requestId,
-        provider: provider.name, outcome: observed.outcome, httpStatus: status || null,
-        errorKind: failureKind, failureClass: observed.failureClass ?? null,
-        attempts: observed.attempts ?? null,
-        probeSuccesses: observed.probeSuccesses ?? null,
-        requiredKimiRequests: observed.requiredKimiRequests ?? null,
-        availabilityFailures: observed.availabilityFailures ?? null,
-        relapseStreak: observed.relapseStreak ?? observed.streak ?? null,
-        probation: observed.probation ?? null,
-        probationClean: observed.probationClean ?? null,
-        requiredProbationRequests: observed.requiredProbationRequests ?? null,
-        entryClean: observed.entryClean ?? null,
-        health: observed.health ?? null,
-        blockers: observed.blockers ?? null,
-      }));
+      // request_complete already carries every successful three-model request.
+      // The extra observation line exists for transitions and failures, where
+      // it adds evidence that request_complete does not. In the two-model
+      // engine, a successful probe is itself the transition, so it is kept.
+      if (!threeModelMode || observed.outcome !== 'success') {
+        console.log(JSON.stringify({
+          event: threeModelMode ? 'provider_observation' : 'deescalation_probe_outcome',
+          mode: threeModelMode ? 'three_model' : 'two_model',
+          time: new Date().toISOString(), requestId,
+          provider: provider.name, outcome: observed.outcome, httpStatus: status || null,
+          errorKind: failureKind, failureClass: observed.failureClass ?? null,
+          attempts: observed.attempts ?? null,
+          probeSuccesses: observed.probeSuccesses ?? null,
+          requiredKimiRequests: observed.requiredKimiRequests ?? null,
+          availabilityFailures: observed.availabilityFailures ?? null,
+          relapseStreak: observed.relapseStreak ?? observed.streak ?? null,
+          probation: observed.probation ?? null,
+          probationClean: observed.probationClean ?? null,
+          requiredProbationRequests: observed.requiredProbationRequests ?? null,
+          entryClean: observed.entryClean ?? null,
+          health: observed.health ?? null,
+          blockers: observed.blockers ?? null,
+          retryAfterMs,
+          upstreamRequestId,
+        }));
+      }
     }
     telemetry?.recordRequest?.(record);
   };
@@ -116,6 +139,8 @@ export async function forward({
 
   status = upstream.status;
   ttfbMs = Math.round(performance.now() - start);
+  retryAfterMs = parseRetryAfterMs(upstream.headers.get('retry-after'));
+  upstreamRequestId = upstream.headers.get('x-request-id');
   outcome = status >= 200 && status < 300
     ? 'success'
     : status >= 500 ? 'upstream_5xx' : status >= 400 ? 'upstream_4xx' : 'upstream_other';

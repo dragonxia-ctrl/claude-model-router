@@ -6,6 +6,26 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-08
+
+Runtime-audit release. No configuration key changes.
+
+### Changed
+
+- A task whose text mentions a terminal/environment failure is no longer pinned to Kimi after a clean verification. Once the most recent verification succeeds with no failed verification in the recovery window, the stage becomes `verify` and the ordinary stage policy can return the task to DeepSeek. Failing terminal evidence still takes precedence.
+- `route_decision` now records `purpose`, `interactive`, `stageReasons`, `stageSignals`, `threeModelTransition`, `stageChanged`, `stalled` and `stallStreak`. These make an `unknown` stage attributable to an auxiliary request, weak text, or missing tool evidence without logging prompts.
+- `request_complete` now carries `time`, `retryAfterMs` and `upstreamRequestId`; persisted records carry `retry_after_ms` and `upstream_request_id`. A 429 can be diagnosed from the log without reading provider bodies.
+
+### Fixed
+
+- Three-model responses no longer emit a `deescalation_probe_outcome` line for every request. State transitions and failures emit `provider_observation`; successful requests remain represented by `request_complete`. The two-model probe event is unchanged.
+- The preview endpoint and `route_decision` expose the same stage reasons and bounded signals used by the decision.
+
+### Evidence
+
+- `npm test`: 194 tests, 0 failures. New coverage includes a clean verification releasing a `terminal_diag` task from Kimi and three-model 429 observations carrying `retry-after` and upstream request id.
+- Live audit before the change: 255 requests in the current process — DeepSeek 199, Kimi 37, MiniMax 19; 94 of 103 `unknown` decisions were non-streaming auxiliary calls; one `terminal_diag` task served 37 Kimi requests and produced two 429s while the same task showed 17 successful mutations and zero failed verifications.
+
 ## [2.0.0] - 2026-12-08
 
 Opt-in three-model release. The major version marks the new routing state machine; default behavior is unchanged, the established two-model engine remains the default, and no existing configuration key changes meaning. Enable the new policy only after configuring a MiniMax key and reviewing the shadow decision log.
