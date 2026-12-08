@@ -234,7 +234,7 @@ Stage inference reads the selected task text plus the recent tool window (the sa
 | `locate` | Recent read-only exploration | DeepSeek |
 | `unknown` | No usable evidence | Keep the current model; a new task opens on DeepSeek |
 
-A stage change is inferred only at confidence ≥ 0.6. The policy never switches a main session just because the task text is long, important or keyword-dense; the tool evidence has to agree.
+A stage change is inferred only at confidence ≥ 0.6. The policy never switches a main session just because the task text is long, important or keyword-dense; the tool evidence has to agree. A task whose text still mentions a terminal/environment failure leaves `terminal_diag` after a completed clean verification: the stage becomes `verify` and the ordinary switch policy can return it to DeepSeek. Failing terminal evidence keeps priority, so this is not an unconditional escape from Kimi.
 
 ### Switch gates
 
@@ -281,7 +281,7 @@ A switch opens a probation window of `probationRequests` (default 2) successful 
 
 ### Telemetry
 
-`route_decision` carries `stage`, `stageConfidence`, `threeModelTarget`, `threeModelWouldSwitch`, `threeModelSwitched`, `threeModelShadow`, `threeModelReview`, `threeModelGates`, `estimatedCostUsd`, `switchCostUsd` and `contextTokens`. Completed requests record `cost_usd` and `context_tokens`. The three-model outcome is exported as `claude_router_three_model_total{outcome,provider}` and cost as `claude_router_cost_microusd_total{provider,model,purpose}`.
+`route_decision` carries `purpose`, `interactive`, `stage`, `stageConfidence`, `stageReasons`, `stageSignals`, `stageChanged`, `stalled`, `stallStreak`, `threeModelTarget`, `threeModelWouldSwitch`, `threeModelSwitched`, `threeModelShadow`, `threeModelReview`, `threeModelTransition`, `threeModelGates`, `estimatedCostUsd`, `switchCostUsd` and `contextTokens`. Non-success three-model outcomes and state transitions write `provider_observation`; successful requests remain in `request_complete`. Completed requests record `time`, `cost_usd`, `context_tokens`, `retryAfterMs` and `upstreamRequestId` when available. The three-model outcome is exported as `claude_router_three_model_total{outcome,provider}` and cost as `claude_router_cost_microusd_total{provider,model,purpose}`.
 
 ### Limitations
 

@@ -78,16 +78,18 @@ export function inferStage({ text = '', interactive = false, stats = null, recov
   const texts = { terminalText, designText, verifyText, locateText, editText };
 
   // A failing environment/build check dominates the recent window. Requiring
-  // the terminal phrase (or repeated failures in a verification command)
-  // keeps "design a build pipeline" out of this branch.
-  if (terminalText && (failedVerifications > 0 || repeatedErrors > 0 || verificationCalls > 0)) {
+  // failing verification or repeated tool errors keeps "design a build
+  // pipeline" out of this branch and avoids treating stale task text as a
+  // current blocker. A completed clean verification is the exit: the blocker
+  // was just checked successfully, so the next request is execution work.
+  if (terminalText && (failedVerifications > 0 || repeatedErrors > 0)) {
     return result('terminal_diag', 0.9, ['terminal/environment failure text with failing tool evidence'], { ...signals, ...texts });
+  }
+  if (verifyingNow && failedVerifications === 0 && (!terminalText || successfulVerifications > 0)) {
+    return result('verify', 0.8, ['the most recent tool action was verification without a failure'], { ...signals, ...texts });
   }
   if (terminalText) {
     return result('terminal_diag', 0.75, ['terminal/environment failure text'], { ...signals, ...texts });
-  }
-  if (verifyingNow && failedVerifications === 0) {
-    return result('verify', 0.8, ['the most recent tool action was verification without a failure'], { ...signals, ...texts });
   }
   if (designText && mutatingCalls === 0) {
     return result('design', 0.8, ['design/architecture text before implementation'], { ...signals, ...texts });

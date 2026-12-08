@@ -135,6 +135,7 @@ export function createHandler(configSource, options = {}) {
       // Claude model id); it is replaced with the provider model below.
       const requestedModel = typeof body.model === 'string' ? body.model : null;
       const isPreview = pathname === '/v1/router/preview';
+      const purpose = pathname === '/v1/messages/count_tokens' ? 'count_tokens' : 'main';
       const threeModelMode = getConfig().routing?.threeModel?.enabled === true;
       const activeEngine = threeModelMode ? threeModelEngine : engine;
       const { decision, previousProvider, config, state, transition, checkpoint, audit, quote } = await activeEngine.resolve(body, {
@@ -148,6 +149,8 @@ export function createHandler(configSource, options = {}) {
           reason: decision.reason, source: decision.source, stats: decision.stats || null,
           stage: decision.stage || null,
           stageConfidence: decision.stageConfidence ?? null,
+          stageReasons: decision.stageReasons || null,
+          stageSignals: decision.stageSignals || null,
           threeModel: decision.threeModel || null,
         });
         return;
@@ -235,6 +238,7 @@ export function createHandler(configSource, options = {}) {
         event: 'route_decision',
         time: new Date().toISOString(), requestId, provider: provider.name,
         model: provider.model, requestedModel, reason: decision.reason, source: decision.source,
+        purpose,
         stream: Boolean(body.stream), stats: decision.stats || null,
         conversationKey: decision.conversationKey, taskKey: decision.taskKey,
         session,
@@ -260,11 +264,18 @@ export function createHandler(configSource, options = {}) {
         probationReady: state?.probationReady === true,
         stage: decision.stage || null,
         stageConfidence: decision.stageConfidence ?? null,
+        stageReasons: decision.stageReasons || null,
+        stageSignals: decision.stageSignals || null,
+        interactive: decision.interactive === true,
         threeModelTarget: decision.threeModel?.target ?? null,
         threeModelWouldSwitch: decision.threeModel?.wouldSwitch ?? null,
         threeModelSwitched: decision.threeModel?.switched ?? null,
         threeModelShadow: decision.threeModel?.shadow ?? null,
         threeModelReview: decision.threeModel?.reviewReason ?? null,
+        threeModelTransition: threeModelMode && pathname === '/v1/messages' ? transition?.outcome || null : null,
+        stageChanged: decision.threeModel?.stageChanged ?? audit?.stageChanged ?? null,
+        stalled: decision.threeModel?.stalled ?? audit?.stalled ?? null,
+        stallStreak: decision.threeModel?.stallStreak ?? audit?.stallStreak ?? null,
         threeModelGates: decision.threeModel?.gates ?? null,
         estimatedCostUsd: quote?.usd ?? null,
         switchCostUsd: quote?.switchUsd ?? null,
@@ -277,7 +288,7 @@ export function createHandler(configSource, options = {}) {
         req, res, body, provider, requestId, telemetry, route, config,
         conversationKey: decision.conversationKey,
         taskKey: decision.taskKey,
-        purpose: pathname === '/v1/messages/count_tokens' ? 'count_tokens' : 'main',
+        purpose,
         onOutcome: pathname === '/v1/messages' ? record => {
           let observed = null;
           try {

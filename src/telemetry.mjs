@@ -290,6 +290,7 @@ export function createTelemetry(options = {}) {
 
     console.log(JSON.stringify({
       event: 'request_complete',
+      time: record.at,
       requestId: record.requestId,
       provider,
       model,
@@ -298,6 +299,8 @@ export function createTelemetry(options = {}) {
       httpStatus: record.httpStatus || null,
       durationMs: record.durationMs ?? null,
       ttfbMs: record.ttfbMs ?? null,
+      retryAfterMs: record.retryAfterMs ?? null,
+      upstreamRequestId: record.upstreamRequestId || null,
       genMs: record.genMs ?? null,
       tps: record.tps ?? null,
       switchPrefillPenaltyMs: record.switchPrefillPenaltyMs ?? null,
@@ -325,6 +328,8 @@ export function createTelemetry(options = {}) {
       outcome,
       http_status: record.httpStatus || null,
       ttfb_ms: record.ttfbMs ?? null,
+      retry_after_ms: record.retryAfterMs ?? null,
+      upstream_request_id: record.upstreamRequestId || null,
       gen_ms: record.genMs ?? null,
       duration_ms: record.durationMs ?? null,
       tps: record.tps ?? null,

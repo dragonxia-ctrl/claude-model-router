@@ -71,8 +71,13 @@ Each routed request writes one `route_decision` JSON line to `router.log`:
 | --- | --- |
 | `provider`, `model`, `source`, `reason` | Chosen upstream and why |
 | `requestedModel` | The client-facing model name before the provider model replaces it (`auto`, a router alias, or a Claude model id); diagnostic only, never a prompt |
-| `stream` | Whether the client asked for a streaming response; only `stream: true` requests are treated as interactive for benchmark text heuristics |
+| `purpose` | `main` or `count_tokens` |
+| `stream` | Whether the client asked for a streaming response |
+| `interactive` | Whether the request is eligible for stage inference; non-interactive auxiliary calls remain `unknown` |
 | `stats` | Tool-history counters behind progress escalation |
+| `stage`, `stageConfidence`, `stageReasons`, `stageSignals` | Inferred work stage, its confidence, the human-readable reasons, and the bounded counts (tools, reads, mutations, verifications, failures) behind it; no task text |
+| `threeModelTarget`, `threeModelWouldSwitch`, `threeModelSwitched`, `threeModelShadow`, `threeModelReview`, `threeModelTransition` | Desired and applied model, shadow state, review trigger, and whether the request stayed or switched |
+| `stageChanged`, `stalled`, `stallStreak` | Whether stage evidence changed, whether a repeated blocker was confirmed, and the consecutive blocker count |
 | `conversationKey`, `taskKey` | Pseudonymous session/task identifiers for replay and correlation |
 | `session` | A 16-hex hash of the Claude Code session uuid, taken from the `x-claude-code-session-id` header or `metadata.user_id`. `null` when the client sends neither. The uuid and device id are never logged; the status line uses this to show one terminal's activity |
 | `capabilityKinds`, `hardCapability`, `media` | Which benchmark/capability rules fired, whether any of them blocks de-escalation, and which media block kinds were actually present (`video`, `image`) |
@@ -85,9 +90,9 @@ Each routed request writes one `route_decision` JSON line to `router.log`:
 | `probation`, `probationClean`, `probationReady` | Whether the task is in post-probe probation, how many consecutive clean requests it has, and whether the current request can close probation if it succeeds |
 | `latencyPressure`, `kimiTps`, `deepseekTps` | Whether the optional latency clock is currently under pressure, and the smoothed provider tokens/second baselines |
 
-Each failed or successful DeepSeek probe and each probation request also writes a `deescalation_probe_outcome` line with `outcome`, `httpStatus`, `errorKind`, `failureClass`, `attempts`, `probeSuccesses`, `requiredKimiRequests`, `availabilityFailures`, `relapseStreak`, `probation`, `probationClean`, `requiredProbationRequests`, `entryClean`, `health`, and any blocking evidence, so probe and probation failures are attributable without recording response bodies.
+In two-model mode, each failed or successful DeepSeek probe and each probation request writes a `deescalation_probe_outcome` line with `outcome`, `httpStatus`, `errorKind`, `failureClass`, `attempts`, `probeSuccesses`, `requiredKimiRequests`, `availabilityFailures`, `relapseStreak`, `probation`, `probationClean`, `requiredProbationRequests`, `entryClean`, `health`, and any blocking evidence, so probe and probation failures are attributable without recording response bodies. In three-model mode, non-success outcomes and state transitions write `provider_observation` with `mode: "three_model"`; successful requests are not duplicated because `request_complete` already carries them.
 
-Each completed request writes a `request_complete` line with `genMs` (duration minus TTFB), `tps` (output tokens per generation second), `switchPrefillPenaltyMs` (TTFB above the target provider's own baseline after a switch), and `probeFailureClass` when a probe failed. These are the inputs used by the optional latency checkpoint and remain numeric metadata only.
+Each completed request writes a `request_complete` line with `time`, `genMs` (duration minus TTFB), `tps` (output tokens per generation second), `switchPrefillPenaltyMs` (TTFB above the target provider's own baseline after a switch), `retryAfterMs` and `upstreamRequestId` when supplied by the provider, and `probeFailureClass` when a probe failed. These are the inputs used by the optional latency checkpoint and remain numeric metadata only.
 
 ### Routing-state control endpoints
 

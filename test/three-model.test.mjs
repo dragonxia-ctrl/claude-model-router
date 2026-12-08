@@ -14,13 +14,19 @@ const close = server => new Promise(resolve => {
   server.close(resolve);
 });
 
-async function mockProvider(name, calls, { usage = null } = {}) {
+async function mockProvider(name, calls, { usage = null, status = 200, headers = {} } = {}) {
   const server = http.createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const body = JSON.parse(raw);
     calls.push({ name, body, authorization: req.headers.authorization });
+    res.statusCode = status;
     res.setHeader('content-type', 'application/json');
+    for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
+    if (status >= 400) {
+      res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'rate limited' } }));
+      return;
+    }
     res.end(JSON.stringify({
       id: `msg_${name}`,
       model: body.model,
@@ -123,6 +129,14 @@ test('stage inference is conservative and evidence-driven', () => {
     interactive: true,
     recovery: { toolCalls: 1, verificationCalls: 1, failedVerifications: 1, readOnlyCalls: 0, mutatingCalls: 0 },
   }).stage, 'terminal_diag');
+  assert.equal(inferStage({
+    text: '依赖冲突，构建时报找不到动态库',
+    interactive: true,
+    recovery: {
+      toolCalls: 2, verificationCalls: 1, failedVerifications: 0, successfulVerifications: 1,
+      readOnlyCalls: 0, mutatingCalls: 1, lastToolKind: 'verification',
+    },
+  }).stage, 'verify', 'a clean verification releases a terminal-diagnosis task');
 });
 
 test('design work opens on MiniMax and the adapted body is what the upstream receives', async t => {
@@ -201,6 +215,84 @@ test('a verified stage returns to DeepSeek after MiniMax design work', async t =
   response = await post(verified);
   assert.equal(response.headers.get('x-router-provider'), 'deepseek', 'the new stage is sticky');
   await response.text();
+});
+
+test('a clean verification releases a terminal-diagnosis task from Kimi', async t => {
+  const calls = [];
+  const deepseek = await mockProvider('deepseek', calls);
+  const minimax = await mockProvider('minimax', calls);
+  const kimi = await mockProvider('kimi', calls);
+  const router = http.createServer(createHandler(configFor(deepseek, minimax, kimi)));
+  const port = await listen(router);
+  t.after(async () => { await close(router); await close(deepseek.server); await close(minimax.server); await close(kimi.server); });
+  const post = messages => fetch(`http://127.0.0.1:${port}/v1/messages`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer local-test-token', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'auto', stream: true, messages }),
+  });
+  const task = [{ role: 'user', content: '依赖冲突，构建时报找不到动态库，修好后回归' }];
+
+  let response = await post(task);
+  assert.equal(response.headers.get('x-router-provider'), 'kimi');
+  assert.equal(response.headers.get('x-router-stage'), 'terminal_diag');
+  await response.text();
+
+  const verified = [
+    ...task,
+    { role: 'assistant', content: [{ type: 'tool_use', id: 'build-1', name: 'Bash', input: { command: 'make test' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'build-1', content: 'all tests passed', is_error: false }] },
+  ];
+  response = await post(verified);
+  assert.equal(response.headers.get('x-router-stage'), 'verify');
+  assert.equal(response.headers.get('x-router-provider'), 'deepseek');
+  assert.equal(response.headers.get('x-router-switch'), '1');
+  await response.text();
+  assert.equal(calls.at(-1).name, 'deepseek');
+});
+
+test('three-model failures log provider observations with retry metadata', async t => {
+  const calls = [];
+  const deepseek = await mockProvider('deepseek', calls);
+  const minimax = await mockProvider('minimax', calls);
+  const kimi = await mockProvider('kimi', calls, {
+    status: 429,
+    headers: { 'retry-after': '2', 'x-request-id': 'upstream-kimi-429' },
+  });
+  const router = http.createServer(createHandler(configFor(deepseek, minimax, kimi)));
+  const port = await listen(router);
+  t.after(async () => { await close(router); await close(deepseek.server); await close(minimax.server); await close(kimi.server); });
+
+  const lines = [];
+  const original = console.log;
+  console.log = (...args) => { lines.push(args.map(String).join(' ')); };
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer local-test-token', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        model: 'auto', stream: true,
+        messages: [{ role: 'user', content: '依赖冲突，构建时报找不到动态库' }],
+      }),
+    });
+    assert.equal(response.status, 429);
+    await response.text();
+  } finally {
+    console.log = original;
+  }
+
+  const events = lines.map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+  const observation = events.find(entry => entry.event === 'provider_observation');
+  assert.ok(observation, 'three-model mode uses provider_observation');
+  assert.equal(observation.mode, 'three_model');
+  assert.equal(observation.outcome, 'availability_failure');
+  assert.equal(observation.retryAfterMs, 2000);
+  assert.equal(observation.upstreamRequestId, 'upstream-kimi-429');
+  assert.equal(events.some(entry => entry.event === 'deescalation_probe_outcome'), false);
+
+  const complete = events.find(entry => entry.event === 'request_complete');
+  assert.ok(complete.time);
+  assert.equal(complete.retryAfterMs, 2000);
+  assert.equal(complete.upstreamRequestId, 'upstream-kimi-429');
 });
 
 test('shadow mode records the target but keeps the current model', async t => {
@@ -470,6 +562,16 @@ test('completed usage is priced and exported', async t => {
     .find(entry => entry?.event === 'request_complete' && entry.provider === 'minimax');
   assert.ok(complete.costUsd > 0);
   assert.equal(complete.contextTokens, 1000);
+  assert.ok(complete.time, 'request_complete carries its timestamp');
+  assert.equal(complete.retryAfterMs, null);
+
+  const decision = lines.map(line => { try { return JSON.parse(line); } catch { return null; } })
+    .find(entry => entry?.event === 'route_decision');
+  assert.equal(decision.purpose, 'main');
+  assert.equal(decision.interactive, true);
+  assert.ok(decision.stageReasons.length > 0);
+  assert.equal(decision.stageSignals.toolCalls, 0);
+  assert.equal(decision.threeModelTransition, 'switch');
 
   const metrics = await (await fetch(`http://127.0.0.1:${port}/metrics`, {
     headers: { authorization: 'Bearer local-test-token' },

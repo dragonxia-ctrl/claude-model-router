@@ -198,7 +198,14 @@ export function createThreeModelPolicy(getConfig, options = {}) {
       const quote = buildQuote(model, contextFor(previous, body), body, config, at);
       quote.budgetOk = true;
       return {
-        decision: { ...decision, stage: stageInfo.stage, stageConfidence: stageInfo.confidence, threeModel: { explicit: true } },
+        decision: {
+          ...decision,
+          stage: stageInfo.stage,
+          stageConfidence: stageInfo.confidence,
+          stageReasons: stageInfo.reasons,
+          stageSignals: stageInfo.signals,
+          threeModel: { explicit: true },
+        },
         previousProvider: lastProviders.get(decision.conversationKey) ?? previous?.model ?? null,
         config,
         state,
@@ -323,6 +330,8 @@ export function createThreeModelPolicy(getConfig, options = {}) {
       reason: '',
       stage: stageInfo.stage,
       stageConfidence: stageInfo.confidence,
+      stageReasons: stageInfo.reasons,
+      stageSignals: stageInfo.signals,
       threeModel: {
         target,
         wouldSwitch,
