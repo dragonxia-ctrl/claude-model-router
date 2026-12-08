@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="400" viewBox="0 0 880 400" role="img" aria-labelledby="t d">
+<title id="t">Break-even in remaining requests</title><desc id="d">Cumulative expected cost for keeping a warm MiniMax cache versus switching to a warm or cold DeepSeek cache.</desc>
+<rect x="0.5" y="0.5" width="879" height="399" rx="8" fill="#fcfcfb" stroke="#e6e5e0"/>
+<style>
+text { font-family: 'Inter','ui-sans-serif','-apple-system','Segoe UI',Roboto,Helvetica,Arial,sans-serif; }
+.t { font-size: 15px; font-weight: 600; fill: #0b0b0b; }
+.s { font-size: 12px; fill: #52514e; }
+.a { font-size: 11px; fill: #52514e; font-variant-numeric: tabular-nums; }
+.v { font-size: 11px; font-weight: 600; fill: #0b0b0b; font-variant-numeric: tabular-nums; }
+.l { font-size: 12px; fill: #52514e; }
+.n { font-size: 11px; fill: #8a887f; }
+</style>
+<text class="t" x="32" y="32">When does switching pay back?</text>
+<text class="s" x="32" y="52">100k context · 2k output per request · no context growth · DeepSeek off-peak</text>
+<rect x="84" y="74" width="10" height="10" rx="2" fill="#1baf7a"/>
+<text class="l" x="100" y="83">Keep warm MiniMax</text>
+<rect x="230.5" y="74" width="10" height="10" rx="2" fill="#2a78d6"/>
+<text class="l" x="246.5" y="83">Switch to warm DeepSeek</text>
+<rect x="416" y="74" width="10" height="10" rx="2" fill="#eb6834"/>
+<text class="l" x="432" y="83">Switch to cold DeepSeek</text>
+<line x1="84" y1="316" x2="826" y2="316" stroke="#e9e8e3" stroke-width="1"/>
+<text class="a" x="74" y="320" text-anchor="end">$0.0000</text>
+<line x1="84" y1="257.14285714285717" x2="826" y2="257.14285714285717" stroke="#e9e8e3" stroke-width="1"/>
+<text class="a" x="74" y="261.14285714285717" text-anchor="end">$0.020</text>
+<line x1="84" y1="198.28571428571428" x2="826" y2="198.28571428571428" stroke="#e9e8e3" stroke-width="1"/>
+<text class="a" x="74" y="202.28571428571428" text-anchor="end">$0.040</text>
+<line x1="84" y1="139.42857142857147" x2="826" y2="139.42857142857147" stroke="#e9e8e3" stroke-width="1"/>
+<text class="a" x="74" y="143.42857142857147" text-anchor="end">$0.060</text>
+<line x1="84" y1="330" x2="84" y2="334" stroke="#e6e5e0"/><text class="a" x="84" y="350" text-anchor="middle">1</text>
+<line x1="232.4" y1="330" x2="232.4" y2="334" stroke="#e6e5e0"/><text class="a" x="232.4" y="350" text-anchor="middle">2</text>
+<line x1="380.8" y1="330" x2="380.8" y2="334" stroke="#e6e5e0"/><text class="a" x="380.8" y="350" text-anchor="middle">3</text>
+<line x1="529.2" y1="330" x2="529.2" y2="334" stroke="#e6e5e0"/><text class="a" x="529.2" y="350" text-anchor="middle">4</text>
+<line x1="677.6" y1="330" x2="677.6" y2="334" stroke="#e6e5e0"/><text class="a" x="677.6" y="350" text-anchor="middle">5</text>
+<line x1="826" y1="330" x2="826" y2="334" stroke="#e6e5e0"/><text class="a" x="826" y="350" text-anchor="middle">6</text>
+<polyline points="84.0,283.0 232.4,250.1 380.8,217.1 529.2,184.2 677.6,151.2 826.0,118.2" fill="none" stroke="#1baf7a" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="84.0" cy="283.0" r="3.2" fill="#1baf7a"/>
+<circle cx="232.4" cy="250.1" r="3.2" fill="#1baf7a"/>
+<circle cx="380.8" cy="217.1" r="3.2" fill="#1baf7a"/>
+<circle cx="529.2" cy="184.2" r="3.2" fill="#1baf7a"/>
+<circle cx="677.6" cy="151.2" r="3.2" fill="#1baf7a"/>
+<circle cx="826.0" cy="118.2" r="3.2" fill="#1baf7a"/>
+<polyline points="84.0,311.6 232.4,307.2 380.8,302.8 529.2,298.3 677.6,293.9 826.0,289.5" fill="none" stroke="#2a78d6" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="84.0" cy="311.6" r="3.2" fill="#2a78d6"/>
+<circle cx="232.4" cy="307.2" r="3.2" fill="#2a78d6"/>
+<circle cx="380.8" cy="302.8" r="3.2" fill="#2a78d6"/>
+<circle cx="529.2" cy="298.3" r="3.2" fill="#2a78d6"/>
+<circle cx="677.6" cy="293.9" r="3.2" fill="#2a78d6"/>
+<circle cx="826.0" cy="289.5" r="3.2" fill="#2a78d6"/>
+<polyline points="84.0,268.3 232.4,263.9 380.8,259.5 529.2,255.1 677.6,250.7 826.0,246.3" fill="none" stroke="#eb6834" stroke-width="2.2" stroke-linejoin="round"/>
+<circle cx="84.0" cy="268.3" r="3.2" fill="#eb6834"/>
+<circle cx="232.4" cy="263.9" r="3.2" fill="#eb6834"/>
+<circle cx="380.8" cy="259.5" r="3.2" fill="#eb6834"/>
+<circle cx="529.2" cy="255.1" r="3.2" fill="#eb6834"/>
+<circle cx="677.6" cy="250.7" r="3.2" fill="#eb6834"/>
+<circle cx="826.0" cy="246.3" r="3.2" fill="#eb6834"/>
+<line x1="232.4" y1="110" x2="232.4" y2="316" stroke="#8a887f" stroke-width="1" stroke-dasharray="4 4"/>
+<text class="a" x="240.4" y="124">break-even N = 2</text>
+<text class="v" x="539.2" y="175.16000000000003" fill="#1baf7a">keep · $0.0112/request</text>
+<text class="v" x="539.2" y="246.08285714285714" fill="#eb6834">cold start · $0.0162</text>
+<text class="n" x="84" y="374">S_j(N) = q_j(r_0) + Σ_{k=1}^{N−1} q_j(r_k), r_0 = known warm prefix, r_k = full context after the first request</text>
+</svg>
