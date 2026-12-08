@@ -8,11 +8,11 @@
 
 一个本地、安全优先的 **Claude Code** 模型路由代理：默认使用 DeepSeek，只有在公开 benchmark 证据或任务执行信号明确表明 Kimi 更有优势时，才切换到 Kimi。
 
-> **项目状态：** 早期公开版本。目前支持 **DeepSeek、MiniMax M4 和 Kimi**。
+> **项目状态：** 早期公开版本。目前**仅支持 DeepSeek 和 Kimi**。
 >
 > 本项目是独立的社区项目，与 Anthropic、DeepSeek、Moonshot AI（月之暗面）均无任何隶属关系，也未获得其官方背书。Claude Code 是 Anthropic 的产品。
 
-**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v2.0.1**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
+**版本信息：** [CHANGELOG.md](CHANGELOG.md) 记录每个版本的改动。当前版本：**v1.6.3**；截至 1.2.0 的实测记录仍保留在 [VERSIONS.md](VERSIONS.md)（英文）。
 
 ---
 
@@ -24,7 +24,7 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 - 真正的长程终端任务、需要多来源交叉验证的困难研究、前沿数学、复杂视觉推理和视频任务，可能更适合更强的模型；
 - 手动切换模型会打断工作流程，而且很容易忘记。
 
-本项目在 `127.0.0.1` 上启动一个轻量 HTTP 代理，位于 Claude Code 与模型供应商之间。Claude Code 只看到一个本地端点；代理为每个请求选择 DeepSeek、MiniMax 或 Kimi，再将响应流式传回，并处理跨供应商对话内容的兼容问题。
+本项目在 `127.0.0.1` 上启动一个轻量 HTTP 代理，位于 Claude Code 与模型供应商之间。Claude Code 只看到一个本地端点；代理为每个请求选择 DeepSeek 或 Kimi，再将响应流式传回，并处理跨供应商对话内容的兼容问题。
 
 **核心原则：** 只有在 Kimi 具有明确、可说明优势的任务类别中使用 Kimi，其余任务一律默认 DeepSeek。
 
@@ -54,129 +54,51 @@ Claude Code 通常只为会话配置一个模型。但实际工作负载是混�
 - 开启 `updates.auto` 后，可自动安装新的已发布版本，走与手动命令完全相同的验证流程。
 - 支持通过模型名或开头的 `[kimi]` / `[deepseek]` 标记显式指定供应商；问题里普通提到“使用 Kimi”不会切换供应商。
 
-**暂不支持：** OpenAI、Gemini、Groq、本地模型，以及 DeepSeek、MiniMax、Kimi 之外的任何供应商。新增其他供应商属于架构变更，而不是改一个配置项；请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+**暂不支持：** OpenAI、Gemini、Groq、本地模型，以及 DeepSeek 与 Kimi 之外的任何供应商。新增供应商属于架构变更，而不是改一个配置项；请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
-## 路由模型
+## 底层架构
 
-路由器不是质量预言机。本节描述**拟议的 v7 检查点—证据模型**：只使用观测证据，根据测得的缓存状态估计成本；只有成本模型与所有门控同时允许时才切换。
+```mermaid
+flowchart TB
+    CC["Claude Code<br/>终端 · 桌面端 · IDE"]
 
-> **实现边界：** v2.0.x 实现的是[路由策略](docs/routing-policy.md#three-model-stage-routing-opt-in)中的阶段策略。下面的多请求成本、缓存 TTL 证据和外部配对验收工具，是通过可执行规格与 mock 验证的设计目标，不是已经落地的生产行为，也不是对真实模型质量收益的测量结论。
+    subgraph R["本地路由器 · 127.0.0.1:17861"]
+        PROXY["代理<br/>鉴权 · 改写 · 流式"]
+        CLS["分类器<br/>显式 · 文本 · 进展"]
+        DEC["决策引擎<br/>粘性驻留<br/>恢复探针"]
+        PROXY --> CLS --> DEC
+    end
 
-### 1. 单请求期望成本
+    DS["DeepSeek<br/>api.deepseek.com<br/>默认"]
+    KM["Kimi<br/>api.moonshot.cn<br/>升级路由"]
+    TR["语义分流<br/>DeepSeek · 低开销"]
+    CFG[("config.json")]
 
-对供应商 $j$，令上下文大小为 $\mathrm{ctx}$、观测到的缓存命中前缀为 $r$、输出大小为 $\mathrm{out}$：
+    CC <-->|"Anthropic Messages API · SSE"| PROXY
+    DEC -->|"默认 · 已恢复"| DS
+    DEC -->|"困难 · 卡住 · 强制"| KM
+    DEC -.->|"未分类任务"| TR
+    TR -.->|"供应商 · 置信度"| DEC
+    CFG -.->|"路由 · 密钥"| R
 
-$$
-q_j(\mathrm{ctx}, r, \mathrm{out}) =
-\frac{(\mathrm{ctx}-r)\cdot m_j + r\cdot h_j + (\mathrm{ctx}-r)\cdot w_j + \mathrm{out}\cdot o_j}{10^6}
-$$
+    classDef client fill:#eef2ff,stroke:#6366f1,stroke-width:2px,color:#1e1b4b
+    classDef core fill:#ffffff,stroke:#94a3b8,color:#0f172a
+    classDef deepseek fill:#eff6ff,stroke:#3b82f6,stroke-width:2px,color:#1e3a8a
+    classDef kimi fill:#fff7ed,stroke:#f59e0b,stroke-width:2px,color:#7c2d12
+    classDef triage fill:#f8fafc,stroke:#60a5fa,color:#1e3a8a
+    classDef config fill:#f1f5f9,stroke:#94a3b8,color:#334155
+    class CC client
+    class PROXY,CLS,DEC core
+    class DS deepseek
+    class KM kimi
+    class TR triage
+    class CFG config
+    style R fill:#f8fafc,stroke:#cbd5e1,stroke-width:1.5px,color:#0f172a
+```
 
-$m_j$、$h_j$、$w_j$、$o_j$ 分别是输入未命中、缓存读取、缓存写入和输出价格，单位均为 USD/百万 token。只有响应中的 `cache_read_input_tokens` 才被视为热前缀；缓存未测量代表未知，而不是免费。
-
-![单请求成本分解](docs/model/assets/cost-components.svg)
-
-以下为 2026-12-08 记录的公开标价，单位为 USD/百万 token：
-
-| 供应商 | 输入未命中 $m_j$ | 缓存读取 $h_j$ | 缓存写入 $w_j$ | 输出 $o_j$ |
-| --- | ---: | ---: | ---: | ---: |
-| DeepSeek，闲时 | 0.15 | 0.003 | 0 | 0.60 |
-| MiniMax | 0.80 | 0.05 | 0 | 3.10 |
-| Kimi，5 分钟缓存 | 2.00 | 0.20 | 2.00 | 10.00 |
-
-DeepSeek 高峰时段的输入、缓存读取和输出价格翻倍。Kimi 的 1 小时缓存写入价格为 4.00 USD/百万 token。图中使用 100k 上下文、2k 输出和 DeepSeek 闲时价格，以突出缓存冷热的影响。
-
-### 2. 多请求成本与盈亏平衡
-
-对剩余 $N$ 个请求，若每个请求新增 $g$ 个上下文 token：
-
-$$
-S_j(N; r_0) = \sum_{k=0}^{N-1} q_j(\mathrm{ctx}_0 + kg,\ r_k,\ \mathrm{out}),
-\qquad
-r_0 = \text{观测到的热前缀},\quad
-r_k \le \mathrm{ctx}_0 + (k-1)g \ \ (k \ge 1)
-$$
-
-$r_k$ 的上界很重要：请求结束后，只有供应商实际报告为缓存命中的前缀才能复用。若上下文不增长，第二个请求可以读取第一个请求的完整上下文；新加入的上下文仍始终支付未命中和写入价格。
-
-![剩余请求数的盈亏平衡](docs/model/assets/break-even.svg)
-
-| 条件，100k 上下文、2k 输出 | 继续使用热 MiniMax（USD） | 切换到 DeepSeek（USD） | 决策 |
-| --- | ---: | ---: | --- |
-| DeepSeek 有热前缀，$N=1$ | 0.0112 | 0.0015 | 切换 |
-| DeepSeek 为冷缓存，$N=1$ | 0.0112 | 0.0162 | 保持 |
-| DeepSeek 为冷缓存，客户端声明 $N=2$ | 0.0224 | 0.0177 | 切换 |
-| 当前缓存未测量 | 未知 | — | 不做成本切换 |
-
-冷切换在首个 token 之前支付一次性的缓存重建成本：
-
-$$
-P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\cdot (m_j + w_j)}{10^6}
-$$
-
-![一次性缓存重建代价](docs/model/assets/switch-penalty.svg)
-
-### 3. 切换门控
-
-设滞回量为 $H$，成本驱动切换要求：
-
-$$
-\Delta C = S_{\mathrm{target}}(N) + H - S_{\mathrm{current}}(N) < 0.
-$$
-
-成本更低不是充分条件，以下每项门控都必须成立：
-
-| 门控 | 规则 |
-| --- | --- |
-| 缓存证据 | 当前模型的缓存命中前缀已测量；目标前缀只有在显式给出且仍处于 TTL 内时才视为热 |
-| 失败证据 | 目标模型没有匹配的、尚未解决的质量失败 |
-| 预算 | 请求预留量（上界）能放入任务与会话的剩余预算；切换代价只是决策量，不会重复扣费 |
-| 容量 | 前向切换次数和有界证据缓冲区均有余量；缓冲区耗尽时失败关闭 |
-| 能力 | 目标模型支持请求中的每一项硬要求 |
-
-预算预留刻意使用上界而非 $q_j$：即使缓存全部未命中也能保护预算。期望成本只决定切换是否值得尝试。
-
-### 4. 评测设计
-
-路由变更只能通过成对任务结果验收，不能用 token 数或单一聚合层级代替。对成对二值结果 $Y_i$：
-
-$$
-\hat{\Delta} = \frac{1}{n}\sum_{i=1}^{n}\left(Y_i^{\mathrm{target}} - Y_i^{\mathrm{current}}\right),
-\qquad
-\hat{\Delta} - z_{1-\alpha}\ \mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
-$$
-
-设不一致率（discordance）为 $d$、真实差值为 $\Delta$，正态近似给出：
-
-$$
-\mathrm{SE} = \sqrt{\frac{d-\Delta^2}{n}},
-\qquad
-\mathrm{power}(n) = \Phi\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
-$$
-
-$$
-n \approx (d-\Delta^2)\left(\frac{z_{1-\alpha}+z_{1-\beta}}{\Delta}\right)^2.
-$$
-
-这些功效曲线使用验收余量 $\delta_h=0$。若余量非零，应在功效和样本量公式中用 $\Delta-\delta_h$ 替换 $\Delta$。
-
-![成对验收检验的统计功效](docs/model/assets/power.svg)
-
-在 $d=0.30$、目标功效 $0.80$ 时：
-
-| 真实 $\Delta$ | 单侧 80% | 单侧 95% |
-| ---: | ---: | ---: |
-| 0.05 | 338 对 | 736 对 |
-| 0.10 | 83 对 | 180 对 |
-
-不存在通用的“最少 20 对”。所需样本量取决于效应大小、不一致率、置信水平和目标功效；某一分层若达不到要求，应报告 Evidence，而不是声称路由收益已成立。
-
-### 降级策略
-
-任务默认从 DeepSeek 开始；只有显式选择、基准证据或观察到执行困难时才升级到 Kimi。进入 Kimi 后是粘性的，直到满足最低驻留并出现干净的恢复检查点（慢性任务需要连续两个）才允许探针。探针成功只让 DeepSeek 进入试用期，而不是直接恢复；试用期需要连续多个干净的主请求，之后任务才算已恢复；也只有试用期通过才会清零恢复尝试计数。质量失败——无效的探针请求、严重证据或已确认的软证据——会带封顶指数退避回到 Kimi（默认 8，之后 16）；可用性故障不消耗恢复尝试。软证据需要跨两次评审确认（`relapse_pending`）才计为复发。
-
-Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；可以显式选择 Kimi 或 MiniMax，也可通过可选的三模型分阶段策略选择。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，任何分流失败都回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
+Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对请求做鉴权、改写供应商相关的内容，再由分类器和决策引擎决定由哪个供应商处理。默认走 DeepSeek；只有显式指定、命中基准文本规则，或观察到执行困难时才升级到 Kimi。没有规则命中的任务可能向 DeepSeek 发一次低开销的语义分流请求，分流失败则回退到 DeepSeek。选定供应商的 SSE 流经代理原样返回。配置提供路由阈值和供应商凭据。健康检查、遥测、状态栏和自动更新属于旁路，列在下方组件表中，不在请求路径上。
 
 ### 核心组件
 
@@ -242,23 +164,11 @@ Claude Code 只向本地路由器发送 Anthropic Messages 请求。路由器对
 | 长程、终端密集型 agent 任务 | Kimi 在 Terminal-Bench 类比较中有明显优势 | 真正长程或执行进展恶化时用 Kimi |
 | 困难工具辅助研究 | Kimi 在 HLE 类任务中有优势 | 面向来源核验的多步研究使用 Kimi |
 | 前沿数学、复杂视觉推理 | Kimi 有优势 | Kimi |
-| 视频媒体块 | MiniMax M4 与 Kimi 支持视频，DeepSeek 不支持 | 第一个已配置的视频能力供应商（硬能力，不自动降级） |
+| 视频媒体块 | 只有 Kimi 能处理视频 | Kimi（硬能力，不自动降级） |
 
 Kimi 不再永久粘滞。默认完成 4 次 Kimi 请求后，如果近期执行窗口干净且到达检查点，会发起 2 次 DeepSeek 探针请求；探针成功后进入 4 次请求的试用期，只有连续干净的主请求才会把任务标记为已恢复，避免 HTTP 可达就立刻造成 Kimi → DeepSeek → Kimi 脉冲。检查点是新用户消息，或长回合内每 12 次新工具调用、每 6 次 Kimi 请求、每 5 分钟（以先到者为准）的中途复查，因此单个长回合不再无限期锁定 Kimi。出现新失败则回到 Kimi，并采用有上限的指数退避；试用期失败和之后的回退都会继承尝试计数，连续 3 次探针失败后，会在超过 16 次 Kimi 请求后的第一个干净检查点重新尝试，而不是永久锁定。慢性不稳定任务需要连续多个干净检查点才能再次探针。只有真正的视频媒体块不会自动降级；文本里提到视频不算能力要求，非流式的辅助调用保持默认供应商。显式模型选择始终优先。`claude-router state` 和 `claude-router deescalate` 可以查看当前驻留状态并手动安排恢复检查点。
 
 完整规则、可调参数和开源设计参考见 [docs/routing-policy.md](docs/routing-policy.md)。
-
-### 三模型模式（可选）
-
-添加 `minimax` 供应商后，把 `routing.threeModel.enabled` 设为 `true` 即可启用。策略按工作阶段而不是只按任务文本选模：
-
-| 阶段 | 首选 | 原因 |
-| --- | --- | --- |
-| 设计、跨文件接口、训练/评测管线 | MiniMax M4 | 长程工程能力接近 Kimi，成本约为其一半 |
-| 终端与环境诊断 | Kimi K3.1 Pro | Terminal-Bench 类任务上的明显优势，也是 Kimi 唯一明显领先的入口 |
-| 定位、局部修改、回归验证 | DeepSeek | 最便宜最快；在仓库级补丁上并不弱 |
-
-切换必须同时满足：真实阶段变化或确认的重复阻塞、阶段驻留、每阶段切换预算、未过期的边冷却，以及目标请求加缓存重建成本仍在预算内。切换后进入试用期；切换失败会退回上一个模型。启用时 `shadow` 默认是 `true`，只记录“会切到谁、为什么”，不改变实际路由。`maxCostPerTask` 和 `maxCallsPerTask` 是可选硬上限，超限会在调用上游前返回 `429 budget_exceeded`。未启用时仍是原来的双模型引擎，行为不变。详见 [三模型阶段路由](docs/routing-policy.md#three-model-stage-routing-opt-in)。
 
 ---
 
@@ -332,12 +242,11 @@ npm run setup
 npm run setup -- --apply
 ```
 
-程序会提示输入 Kimi 和 DeepSeek key，输入不会回显。已有 key 时直接回车即可保留。MiniMax key 是可选项，直接回车跳过；只有提供后才会写入配置。非交互环境可使用：
+程序会提示输入 Kimi 和 DeepSeek key，输入不会回显。已有 key 时直接回车即可保留。非交互环境可使用：
 
 ```bash
 export CLAUDE_ROUTER_KIMI_KEY="..."
 export CLAUDE_ROUTER_DEEPSEEK_KEY="..."
-export CLAUDE_ROUTER_MINIMAX_KEY="..."   # 可选
 npm run setup -- --apply
 ```
 
@@ -346,7 +255,6 @@ PowerShell：
 ```powershell
 $env:CLAUDE_ROUTER_KIMI_KEY = "..."
 $env:CLAUDE_ROUTER_DEEPSEEK_KEY = "..."
-$env:CLAUDE_ROUTER_MINIMAX_KEY = "..."   # 可选
 npm run setup -- --apply
 ```
 
@@ -481,11 +389,6 @@ node bin/claude-router.mjs verify
       "baseUrl": "https://api.deepseek.com/anthropic",
       "model": "deepseek-flash",
       "apiKey": "<DeepSeek key>"
-    },
-    "minimax": {
-      "baseUrl": "https://api.minimax.io/anthropic",
-      "model": "MiniMax-M4",
-      "apiKey": "<MiniMax key，仅三模型模式需要>"
     }
   },
   "routing": {
@@ -494,14 +397,6 @@ node bin/claude-router.mjs verify
     "triageConfidence": 0.8,
     "triageTimeoutMs": 8000,
     "triageMaxInputChars": 6000,
-    "threeModel": {
-      "enabled": false,
-      "shadow": true,
-      "minStageRequests": 3,
-      "maxSwitchesPerStage": 1,
-      "maxCostPerTask": null,
-      "maxCallsPerTask": null
-    },
     "deescalation": {
       "enabled": true,
       "minKimiRequests": 4,
@@ -543,7 +438,6 @@ node bin/claude-router.mjs verify
 | `routing.triageTimeoutMs` | 分类器超时 |
 | `routing.triageMaxInputChars` | 发送给分类器的最大任务字符数 |
 | `routing.deescalation` | 有界 Kimi 驻留、恢复探针、退避与可选的延迟检查点（默认关闭）；详见[路由策略](docs/routing-policy.md) |
-| `routing.threeModel` | 可选三模型阶段路由：`enabled`、`shadow`、阶段驻留、切换预算、费用/调用上限；详见[三模型阶段路由](docs/routing-policy.md#three-model-stage-routing-opt-in) |
 | `updates` | 可选：自动安装已发布版本（`auto`）、源码 checkout（`source`）与 launchd 标签（`launchdLabel`）；见[从 GitHub 更新](#从-github-更新) |
 | `telemetry` | 可选私有 JSONL 持久化、保留与轮转；详见[可观测性](docs/observability.md) |
 
@@ -628,7 +522,7 @@ claude-router update --auto        # 查看开关、最近一次尝试及其错�
 /plugin install usage-probe@claude-model-router
 ```
 
-每个回合完成后，原生耗时页脚上方会显示 DeepSeek/MiniMax/Kimi 的 token 总量、比例和模型请求耗时；`/router-usage` 可查看详细拆分。该探针仅支持终端，不需要供应商 key。
+每个回合完成后，原生耗时页脚上方会显示 DeepSeek/Kimi 的 token 总量、比例和模型请求耗时；`/router-usage` 可查看详细拆分。该探针仅支持终端，不需要供应商 key。
 
 ### 在 Claude Code 中显示版本
 
@@ -654,7 +548,7 @@ claude-router update --auto        # 查看开关、最近一次尝试及其错�
 }
 ```
 
-它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/MiniMax（绿色）/Kimi（琥珀色）流量，以及下面同样的版本状态。无色模式下活动条使用 `D`、`M`、`K`。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
+它从 Claude Code 通过 stdin 传入的 JSON 读取 `session_id`，显示成 `● Kimi 12s  ███…  router v1.6.3 · latest v1.6.3`：当前处理请求的模型、最近 80 秒的 DeepSeek（蓝色）/Kimi（琥珀色）流量，以及下面同样的版本状态。当 router 日志带有会话标记时，只显示本终端的活动（Claude Code 请求现在总会带标记；旧日志则显示全局视图）。`CLAUDE_ROUTER_CELLS` 和 `CLAUDE_ROUTER_CELL_MS` 可以调整采样窗口。`claude-router update` 会把活动条和运行时一起部署（`src/status-line.mjs`、`src/activity.mjs`、`src/session.mjs`）。
 
 状态栏的渲染路径只读本地文件，显示规则：
 

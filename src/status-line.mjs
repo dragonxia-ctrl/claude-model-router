@@ -29,11 +29,10 @@ const ANSI = {
   // 256-color codes render on every terminal Claude Code runs in, including
   // Apple Terminal; truecolor SGR is not universally supported.
   deepseek: '\x1b[38;5;69m',
-  minimax: '\x1b[38;5;35m',
   kimi: '\x1b[38;5;166m',
 };
 
-const NAMES = { deepseek: 'DeepSeek', minimax: 'MiniMax', kimi: 'Kimi' };
+const NAMES = { deepseek: 'DeepSeek', kimi: 'Kimi' };
 const TAIL_BYTES = 256 * 1024;
 const VERSION_REFRESH_AFTER_MS = 10 * 60 * 1000;
 const VERSION_REFRESH_STAMP_MS = 2 * 60 * 1000;
@@ -171,7 +170,7 @@ export function buildStatusLine(state) {
         versionInfo = null;
         budget = columns - reserve - statusPlain.length - 2;
       }
-      if (budget < cells.length) shown = budget > 0 ? cells.slice(-budget) : [];
+      if (budget < cells.length) shown = cells.slice(-Math.max(4, budget));
     }
   }
 
@@ -182,11 +181,10 @@ export function buildStatusLine(state) {
     const status = statusPlain.replace(/^[●○]/, pulse);
     const strip = shown.map(cell => {
       if (cell.model === 'idle') return color ? paint('·', 'dim', color) : '.';
-      if (!color) return cell.model === 'deepseek' ? 'D' : cell.model === 'minimax' ? 'M' : 'K';
+      if (!color) return cell.model === 'deepseek' ? 'D' : 'K';
       return paint('█', cell.model, color);
     }).join('');
-    parts.push(status);
-    if (strip) parts.push(strip);
+    parts.push(status, strip);
   }
   if (versionInfo) parts.push(paint(versionInfo.text, versionInfo.update ? 'amber' : 'dim', color));
 

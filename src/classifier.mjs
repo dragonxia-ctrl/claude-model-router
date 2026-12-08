@@ -12,11 +12,10 @@ import { analyzeProgress, progressEscalations } from './progress.mjs';
  */
 function explicitProvider(body, text) {
   const model = String(body.model || '').toLowerCase();
-  const marker = /^\s*\[(kimi|deepseek|minimax)\]/i.exec(text);
+  const marker = /^\s*\[(kimi|deepseek)\]/i.exec(text);
   if (marker) return marker[1].toLowerCase();
-  const command = /^\s*(?:force|强制)\s*(kimi|deepseek|minimax)\b/i.exec(text);
+  const command = /^\s*(?:force|强制)\s*(kimi|deepseek)\b/i.exec(text);
   if (command) return command[1].toLowerCase();
-  if (model.startsWith('minimax')) return 'minimax';
   if (model.startsWith('kimi') || model.startsWith('claude-opus') || model.startsWith('claude-fable')) return 'kimi';
   if (model.startsWith('deepseek') || model.startsWith('claude-haiku')) return 'deepseek';
   return null;
@@ -41,7 +40,7 @@ export function mediaKinds(messages) {
 function benchmarkAdvantages(text, media, interactive) {
   const reasons = [];
   if (media.video) {
-    reasons.push({ kind: 'video', hard: true, reason: 'video input requires a video-capable provider' });
+    reasons.push({ kind: 'video', hard: true, reason: 'video input is Kimi-only' });
   }
   // Benchmark text heuristics describe interactive agent turns. Non-streaming
   // auxiliary calls (classifiers, summaries) can contain the same words without
