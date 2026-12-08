@@ -12,7 +12,7 @@ A local, safety-first routing proxy for **Claude Code**. It keeps DeepSeek as th
 >
 > This is an independent community project. It is not affiliated with or endorsed by Anthropic, DeepSeek, or Moonshot AI. Claude Code is a product of Anthropic.
 
-**Version information:** [CHANGELOG.md](CHANGELOG.md) — what each release changed. Current release: **v1.6.3**. The measurement log through 1.2.0 remains in [VERSIONS.md](VERSIONS.md).
+**Version information:** [CHANGELOG.md](CHANGELOG.md) — what each release changed. Current release: **v2.0.1**. The measurement log through 1.2.0 remains in [VERSIONS.md](VERSIONS.md).
 
 ---
 
@@ -24,7 +24,7 @@ Claude Code supports one model setting per session. That is simple, but it is a 
 - Long-horizon terminal work, difficult source-verification research, frontier mathematics, complex visual reasoning, and video tasks can benefit from a stronger model.
 - Switching models by hand breaks flow and is easy to forget.
 
-This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the providers. Claude Code sees one local endpoint. The proxy chooses DeepSeek or Kimi for each request, streams the response back, and preserves provider-compatible conversation state.
+This project puts a small HTTP proxy on `127.0.0.1` between Claude Code and the providers. Claude Code sees one local endpoint. The proxy chooses DeepSeek, MiniMax, or Kimi for each request, streams the response back, and preserves provider-compatible conversation state.
 
 **Guiding rule:** use Kimi only for demonstrated advantage categories. Everything else stays on DeepSeek.
 
@@ -70,7 +70,7 @@ For provider $j$, context size $\mathrm{ctx}$, observed cache-read prefix $r$, a
 
 $$
 q_j(\mathrm{ctx}, r, \mathrm{out}) =
-\frac{(\mathrm{ctx}-r)\,m_j + r\,h_j + (\mathrm{ctx}-r)\,w_j + \mathrm{out}\,o_j}{10^6}
+\frac{(\mathrm{ctx}-r)\cdot m_j + r\cdot h_j + (\mathrm{ctx}-r)\cdot w_j + \mathrm{out}\cdot o_j}{10^6}
 $$
 
 $m_j$ is the input-miss price, $h_j$ the cache-read price, $w_j$ the cache-write price, and $o_j$ the output price, all in USD per million tokens. A response's `cache_read_input_tokens` is the only prefix treated as warm; an unmeasured cache is unknown, not free.
@@ -112,7 +112,7 @@ The bound on $r_k$ matters: after a request, only the prefix the provider actual
 A cold switch pays a one-off rebuild before the first token:
 
 $$
-P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\,(m_j + w_j)}{10^6}
+P_j(\mathrm{ctx}) = \frac{\mathrm{ctx}\cdot (m_j + w_j)}{10^6}
 $$
 
 ![One-off cache rebuild penalty](docs/model/assets/switch-penalty.svg)
@@ -144,7 +144,7 @@ A routing change is accepted only by paired task outcomes, not by token counts o
 $$
 \hat{\Delta} = \frac{1}{n}\sum_{i=1}^{n}\left(Y_i^{\mathrm{target}} - Y_i^{\mathrm{current}}\right),
 \qquad
-\hat{\Delta} - z_{1-\alpha}\,\mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
+\hat{\Delta} - z_{1-\alpha}\ \mathrm{SE}_{\mathrm{paired}}(\hat{\Delta}) > \delta_h
 $$
 
 With discordance rate $d$ and true difference $\Delta$, the normal approximation gives
@@ -152,7 +152,7 @@ With discordance rate $d$ and true difference $\Delta$, the normal approximation
 $$
 \mathrm{SE} = \sqrt{\frac{d-\Delta^2}{n}},
 \qquad
-\operatorname{power}(n) = \Phi\!\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
+\mathrm{power}(n) = \Phi\left(\Delta\sqrt{\frac{n}{d-\Delta^2}} - z_{1-\alpha}\right),
 $$
 
 $$
