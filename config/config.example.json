@@ -22,6 +22,24 @@
     "triageConfidence": 0.8,
     "triageTimeoutMs": 8000,
     "triageMaxInputChars": 6000,
+    "assessment": {
+      "enabled": false,
+      "mode": "shadow",
+      "modelPath": null,
+      "horizonRequests": 20,
+      "minConfidence": 0.5,
+      "minSuccessProbability": 0.8,
+      "relapseRisk": 0.3,
+      "riskStep": 0.1,
+      "maxExtraCleanCheckpoints": 2,
+      "probeSuccess": 0.85,
+      "cost": {
+        "deepseekPerRequest": 1,
+        "kimiPerRequest": 4.2,
+        "failureCost": 12,
+        "switchCost": 1.5
+      }
+    },
     "deescalation": {
       "enabled": true,
       "minKimiRequests": 4,
@@ -42,6 +60,7 @@
       "chronicRepeatedErrorGroups": 2,
       "chronicConsecutiveFailures": 3,
       "chronicCleanCheckpoints": 2,
+      "longTaskRequests": 0,
       "latencyCheckpoint": {
         "enabled": false,
         "enterRatio": 0.6,

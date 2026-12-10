@@ -143,10 +143,15 @@ export function createHandler(configSource, options = {}) {
       }
       body.model = provider.model;
       const blockers = transition?.blockers ?? audit?.entryBlockers ?? null;
+      const assessment = audit?.assessment ?? null;
       const route = {
         selectedProvider: provider.name,
         source: decision.source,
         previousProvider: previousProvider || null,
+        // Explicit override telemetry: only when the user selects a provider
+        // that differs from the previously selected one.
+        override: decision.source === 'explicit' && previousProvider
+          && previousProvider !== provider.name ? 1 : 0,
         escalated: Boolean(previousProvider && previousProvider !== provider.name && provider.name === 'kimi'),
         deescalationOutcome: pathname === '/v1/messages' ? transition?.outcome || null : null,
         deescalationFailureClass: transition?.failureClass || null,
@@ -167,6 +172,20 @@ export function createHandler(configSource, options = {}) {
         probation: state?.probation === true,
         probationClean: state?.probationClean ?? 0,
         probationReady: state?.probationReady === true,
+        taskRequests: state?.taskRequests ?? 0,
+        episodeId: decision.conversationKey ? `${decision.conversationKey}:${state?.taskIndex ?? 0}` : null,
+        assessment: assessment ? {
+          mode: assessment.mode,
+          available: assessment.available,
+          pSuccess: assessment.pSuccess,
+          pSuccessLcb: assessment.pSuccessLcb,
+          pRelapse: assessment.pRelapse,
+          pRelapseUcb: assessment.pRelapseUcb,
+          pProbeSuccess: assessment.pProbeSuccess,
+          confidence: assessment.confidence,
+          ood: assessment.ood,
+          modelVersion: assessment.modelVersion,
+        } : null,
       };
       res.setHeader('x-router-provider', provider.name);
       res.setHeader('x-router-source', decision.source);

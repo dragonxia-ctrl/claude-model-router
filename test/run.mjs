@@ -1,6 +1,10 @@
 import './classifier.test.mjs';
 import './progress.test.mjs';
 import './decision-engine.test.mjs';
+import './assessment.test.mjs';
+import './features.test.mjs';
+import './predictor.test.mjs';
+import './telemetry-v2.test.mjs';
 import './routing-fixes.test.mjs';
 import './version.test.mjs';
 import './version-status.test.mjs';

@@ -42,11 +42,32 @@ export function normalizeConfig(raw) {
     if (routing.triageConfidence !== undefined) assert(typeof routing.triageConfidence === 'number' && routing.triageConfidence >= 0 && routing.triageConfidence <= 1, 'routing.triageConfidence must be between 0 and 1');
     if (routing.triageTimeoutMs !== undefined) assert(Number.isInteger(routing.triageTimeoutMs) && routing.triageTimeoutMs >= 250, 'routing.triageTimeoutMs must be at least 250');
     if (routing.triageMaxInputChars !== undefined) assert(Number.isInteger(routing.triageMaxInputChars) && routing.triageMaxInputChars >= 500, 'routing.triageMaxInputChars must be at least 500');
+    if (routing.assessment !== undefined) {
+      assert(routing.assessment && typeof routing.assessment === 'object' && !Array.isArray(routing.assessment), 'routing.assessment must be an object');
+      const assessment = routing.assessment;
+      if (assessment.enabled !== undefined) assert(typeof assessment.enabled === 'boolean', 'routing.assessment.enabled must be a boolean');
+      if (assessment.mode !== undefined) assert(['off', 'shadow', 'advisory_raise', 'advisory_two_sided'].includes(assessment.mode), 'routing.assessment.mode must be one of off, shadow, advisory_raise, advisory_two_sided');
+      if (assessment.modelPath !== undefined && assessment.modelPath !== null) assert(typeof assessment.modelPath === 'string', 'routing.assessment.modelPath must be a string or null');
+      if (assessment.horizonRequests !== undefined) assert(Number.isInteger(assessment.horizonRequests) && assessment.horizonRequests >= 1, 'routing.assessment.horizonRequests must be a positive integer');
+      if (assessment.maxExtraCleanCheckpoints !== undefined) assert(Number.isInteger(assessment.maxExtraCleanCheckpoints) && assessment.maxExtraCleanCheckpoints >= 0, 'routing.assessment.maxExtraCleanCheckpoints must be a non-negative integer');
+      for (const key of ['minConfidence', 'minSuccessProbability', 'relapseRisk', 'riskStep', 'probeSuccess', 'kimiSuccessPrior', 'maxFeatureZ']) {
+        if (assessment[key] !== undefined) assert(typeof assessment[key] === 'number' && assessment[key] > 0, `routing.assessment.${key} must be a positive number`);
+      }
+      for (const key of ['minConfidence', 'minSuccessProbability', 'relapseRisk', 'probeSuccess', 'kimiSuccessPrior']) {
+        if (assessment[key] !== undefined) assert(assessment[key] <= 1, `routing.assessment.${key} must be at most 1`);
+      }
+      if (assessment.cost !== undefined) {
+        assert(assessment.cost && typeof assessment.cost === 'object' && !Array.isArray(assessment.cost), 'routing.assessment.cost must be an object');
+        for (const key of ['deepseekPerRequest', 'kimiPerRequest', 'failureCost', 'switchCost']) {
+          if (assessment.cost[key] !== undefined) assert(typeof assessment.cost[key] === 'number' && assessment.cost[key] >= 0, `routing.assessment.cost.${key} must be a non-negative number`);
+        }
+      }
+    }
     if (routing.deescalation !== undefined) {
       assert(routing.deescalation && typeof routing.deescalation === 'object' && !Array.isArray(routing.deescalation), 'routing.deescalation must be an object');
       const policy = routing.deescalation;
       if (policy.enabled !== undefined) assert(typeof policy.enabled === 'boolean', 'routing.deescalation.enabled must be a boolean');
-      for (const key of ['minKimiRequests', 'probeRequests', 'probationRequests', 'maxAttempts', 'maxBackoffRequests', 'windowToolCalls', 'windowRequests', 'windowMs', 'retryAfterExhaustedRequests', 'minRecentToolCalls', 'maxMutationRepeats', 'relapseConfirmations', 'minFailureDenominator', 'chronicFailureThreshold', 'chronicRepeatedErrorGroups', 'chronicConsecutiveFailures', 'chronicCleanCheckpoints']) {
+      for (const key of ['minKimiRequests', 'probeRequests', 'probationRequests', 'maxAttempts', 'maxBackoffRequests', 'windowToolCalls', 'windowRequests', 'windowMs', 'retryAfterExhaustedRequests', 'minRecentToolCalls', 'maxMutationRepeats', 'relapseConfirmations', 'minFailureDenominator', 'chronicFailureThreshold', 'chronicRepeatedErrorGroups', 'chronicConsecutiveFailures', 'chronicCleanCheckpoints', 'longTaskRequests']) {
         if (policy[key] !== undefined) assert(Number.isInteger(policy[key]) && policy[key] >= 0, `routing.deescalation.${key} must be a non-negative integer`);
       }
       for (const key of ['minKimiRequests', 'probeRequests', 'probationRequests', 'maxBackoffRequests', 'windowToolCalls', 'windowRequests', 'windowMs', 'maxMutationRepeats', 'relapseConfirmations', 'minFailureDenominator', 'chronicFailureThreshold', 'chronicRepeatedErrorGroups', 'chronicConsecutiveFailures', 'chronicCleanCheckpoints']) {

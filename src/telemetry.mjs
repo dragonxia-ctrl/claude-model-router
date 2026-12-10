@@ -294,11 +294,13 @@ export function createTelemetry(options = {}) {
     }));
 
     persist({
-      schema_version: 1,
+      schema_version: 2,
       at: record.at,
       request_id: record.requestId,
       conversation_key: pseudonym(record.conversationKey),
       task_key: pseudonym(record.taskKey),
+      episode_id: record.route?.episodeId ? pseudonym(record.route.episodeId) : null,
+      step: record.route?.taskRequests ?? null,
       provider,
       model,
       purpose,
@@ -313,6 +315,7 @@ export function createTelemetry(options = {}) {
       usage: record.usage || null,
       error_kind: record.errorKind || null,
       route: record.route || null,
+      assessment: record.route?.assessment || null,
     });
   }
 
