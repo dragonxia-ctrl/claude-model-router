@@ -1,5 +1,4 @@
-import { atom, read, update } from 'claude-code'
-import type { Register, TurnUsage } from 'claude-code'
+import type { EngineInterface, Register, TurnUsage } from 'claude-code'
 
 import type { ModelBucket, SessionTotals, TokenCounts, TurnSummary } from '../types'
 
@@ -154,13 +153,116 @@ export function formatDetailed(summary: TurnSummary | null, totals: SessionTotal
   return lines.join('\n')
 }
 
-// The host unloads and reloads a mod between turns, which re-runs register and
-// session.start and drops the module's own variables. Session state therefore
-// lives in $.state, which the host keeps for the session across those reloads.
-// `lasts: "transcript"` also keeps both values with the conversation, so a
-// resume or a compaction still has the totals of the turns it no longer shows.
-const SESSION = atom({ plugin: 'usage-probe', key: 'session' } as const, emptyTotals())
-const LAST_TURN = atom({ plugin: 'usage-probe', key: 'lastTurn' } as const, null as TurnSummary | null)
+// Each conversation keeps its own snapshot in the plugin's cross-session store,
+// keyed by the transcript's id. A single value shared by the process (module
+// variable, or a plain $.state) is overwritten by whichever conversation wrote
+// last, so opening an older conversation showed the newest one's numbers.
+const STORE_PREFIX = 'usage-probe:session:'
+const RECORD_KIND = 'usage-probe/1'
+
+type ConversationRecord = {
+  kind: typeof RECORD_KIND
+  lastTurn: TurnSummary | null
+  session: SessionTotals
+  updatedAt: number
+}
+
+function emptyRecord(): ConversationRecord {
+  return { kind: RECORD_KIND, lastTurn: null, session: emptyTotals(), updatedAt: 0 }
+}
+
+function isTokenCounts(value: unknown): value is TokenCounts {
+  if (!value || typeof value !== 'object') return false
+  const tokens = value as Record<string, unknown>
+  return ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']
+    .every(key => typeof tokens[key] === 'number')
+}
+
+function isModelBucket(value: unknown): value is ModelBucket {
+  if (!value || typeof value !== 'object') return false
+  const bucket = value as Record<string, unknown>
+  return typeof bucket.model === 'string'
+    && typeof bucket.requests === 'number'
+    && typeof bucket.requestsWithoutUsage === 'number'
+    && typeof bucket.durationMs === 'number'
+    && isTokenCounts(bucket.tokens)
+}
+
+function isTotals(value: unknown): value is SessionTotals {
+  if (!value || typeof value !== 'object') return false
+  const totals = value as Record<string, unknown>
+  return typeof totals.turnCount === 'number'
+    && Array.isArray(totals.models)
+    && totals.models.every(isModelBucket)
+}
+
+function isTurn(value: unknown): value is TurnSummary {
+  if (!value || typeof value !== 'object') return false
+  const turn = value as Record<string, unknown>
+  return typeof turn.turnId === 'string'
+    && typeof turn.durationMs === 'number'
+    && typeof turn.isAborted === 'boolean'
+    && Array.isArray(turn.models)
+    && turn.models.every(isModelBucket)
+}
+
+function parseRecord(value: unknown): ConversationRecord {
+  if (!value || typeof value !== 'object' || (value as { kind?: unknown }).kind !== RECORD_KIND) return emptyRecord()
+  const raw = value as Record<string, unknown>
+  return {
+    kind: RECORD_KIND,
+    lastTurn: isTurn(raw.lastTurn) ? raw.lastTurn : null,
+    session: isTotals(raw.session) ? raw.session : emptyTotals(),
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  }
+}
+
+async function conversationKey($: EngineInterface): Promise<string> {
+  let id = ''
+  try {
+    id = await $.session.id()
+  } catch {
+    // Older builds without $.session.id fall back to the host's id.
+  }
+  if (!id) {
+    try {
+      id = (await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')) ?? ''
+    } catch {
+      // Neither id is available; keep one shared bucket rather than failing.
+    }
+  }
+  return `${STORE_PREFIX}${id || 'unknown'}`
+}
+
+// The id changes when another conversation is opened, so the cache is keyed by
+// id: on a switch the record is read back for that conversation, and after a
+// reload of this module the cache starts empty and is read back too.
+let cachedKey: string | undefined
+let cachedRecord: ConversationRecord = emptyRecord()
+
+async function loadConversation($: EngineInterface): Promise<ConversationRecord> {
+  const key = await conversationKey($)
+  if (key !== cachedKey) {
+    cachedKey = key
+    try {
+      cachedRecord = parseRecord(await $.store.get(key))
+    } catch {
+      cachedRecord = emptyRecord()
+    }
+  }
+  return cachedRecord
+}
+
+async function saveConversation($: EngineInterface, record: ConversationRecord) {
+  cachedRecord = { ...record, updatedAt: Date.now() }
+  if (cachedKey === undefined) return
+  try {
+    await $.store.set(cachedKey, cachedRecord)
+  } catch {
+    // Keep the in-memory copy: the footer still works for this load even when
+    // the store is unavailable or full.
+  }
+}
 
 export const register: Register = on => {
   let active: { turnId: string; models: Map<string, ModelBucket> } | null = null
@@ -175,6 +277,7 @@ export const register: Register = on => {
 
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) {
+      await loadConversation($)
       const models = new Map<string, ModelBucket>()
       // This plugin belongs to the DeepSeek/Kimi router. Keep both models
       // visible, including an explicit zero when one was not selected.
@@ -201,6 +304,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (!e.agentId && active?.turnId === e.turnId) {
+      const previous = await loadConversation($)
       const summary: TurnSummary = {
         turnId: e.turnId,
         durationMs: e.durationMs,
@@ -208,13 +312,12 @@ export const register: Register = on => {
         models: [...active.models.values()],
       }
       active = null
-      try {
-        await update($, LAST_TURN, () => summary, { lasts: 'transcript' })
-        await update($, SESSION, totals => accumulateTurn(totals, summary), { lasts: 'transcript' })
-      } catch {
-        // A state write that fails must not fail the completed turn. The footer
-        // then shows whatever the host last kept.
-      }
+      await saveConversation($, {
+        kind: RECORD_KIND,
+        lastTurn: summary,
+        session: accumulateTurn(previous.session, summary),
+        updatedAt: 0,
+      })
       $.ui.invalidate('ui.render')
     }
     return next(e)
@@ -223,11 +326,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
     const original = await next(e)
     if (e.surface !== 'terminal') return original
-    const summary = await read($, LAST_TURN)
-    if (!summary) return original
-    const totals = await read($, SESSION)
+    const record = await loadConversation($)
+    if (!record.lastTurn) return original
     const { Box, Text } = $.ui.resolve(e)
-    const lines = [...formatSummary(summary), ...formatSession(totals)]
+    const lines = [...formatSummary(record.lastTurn), ...formatSession(record.session)]
     if (!lines.length) return original
     return Box({
       flexDirection: 'column',
@@ -239,7 +341,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'router-usage' }, async $ => {
-    const [summary, totals] = await Promise.all([read($, LAST_TURN), read($, SESSION)])
-    return { text: formatDetailed(summary, totals) }
+    const record = await loadConversation($)
+    return { text: formatDetailed(record.lastTurn, record.session) }
   })
 }

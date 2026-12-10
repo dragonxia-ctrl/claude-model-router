@@ -19,7 +19,8 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 ### Fixed
 
-- **The usage probe keeps its session totals across turns (0.1.2).** The accumulator and the last-turn summary lived in module variables, but the host unloads and reloads a mod between turns, re-running `register` and `session.start`; every turn therefore restarted at one turn and the `Session` block never appeared. Both values now live in the mod's `$.state` with `lasts: "transcript"`, which the host keeps across reloads, resumes, and compactions.
+- **The usage probe keeps its session totals across turns (0.1.2).** The accumulator and the last-turn summary lived in module variables, but the host unloads and reloads a mod between turns, re-running `register` and `session.start`; every turn therefore restarted at one turn and the `Session` block never appeared.
+- **The usage probe keeps each conversation's own snapshot (0.1.3).** A single value per process (module variable or `$.state`) is overwritten by whichever conversation wrote last, so reopening an older conversation showed the newest conversation's last turn and session totals. The probe now keeps one record per conversation in the plugin's cross-session store, keyed by the transcript id (`$.session.id()`), and reads the current conversation's record on every turn and render.
 
 ## [1.6.3] - 2026-12-01
 
