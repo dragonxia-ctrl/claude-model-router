@@ -4,7 +4,7 @@ import { formatSummary, formatTokens } from '../hooks/register'
 const FOOTER = {
   plugin: 'usage-probe',
   component: 'TurnDuration',
-  requestId: 'turn-1',
+  requestId: 'row-0',
   props: { word: 'Churned', durationMs: 22_000 },
 } as const
 
@@ -31,6 +31,23 @@ async function completeStep($: any, input: { turnId: string; index: number; mode
   return step.value
 }
 
+// The engine asks for one TurnDuration row at a time with that row's own props;
+// the row's wall time is what ties it back to its turn.
+let rowId = 0
+
+async function mountRow($: any, durationMs: number) {
+  rowId += 1
+  const ui = await $.ui.mount({
+    ...FOOTER,
+    requestId: `row-${rowId}`,
+    props: { word: 'Churned', durationMs },
+    surface: 'terminal',
+  })
+  const rendered = JSON.stringify(await ui.drawn())
+  await ui.unmount()
+  return rendered
+}
+
 test('mixed DeepSeek/Kimi usage is placed above the original footer', async ($, on) => {
   stubSession(on)
   on('turn.step', async function* (_$: unknown, e: { turnId: string; index: number; model: string }) {
@@ -54,9 +71,7 @@ test('mixed DeepSeek/Kimi usage is placed above the original footer', async ($, 
     turnId: 'turn-1', answer: 'done', durationMs: 22_000, isAborted: false, reason: 'answer',
   })
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const drawn = await ui.drawn()
-  const rendered = JSON.stringify(drawn)
+  const rendered = await mountRow($, 22_000)
   expect(rendered).toContain('DeepSeek')
   expect(rendered).toContain('Kimi')
   expect(rendered).toContain('6.5k tok')
@@ -64,7 +79,6 @@ test('mixed DeepSeek/Kimi usage is placed above the original footer', async ($, 
   expect(rendered).toContain('500 tok')
   expect(rendered).toContain('7% tok')
   expect(rendered.indexOf('Usage')).toBeLessThan(rendered.indexOf('Churned for 22s'))
-  await ui.unmount()
 
   const answer = await $.command.run({ command: 'router-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   expect(answer.text).toContain('Cache read: 4500')
@@ -87,12 +101,13 @@ test('a one-model turn reports an explicit zero for the other model', async ($, 
   await completeStep($, { turnId: 'turn-1', index: 0, model: 'deepseek-flash' })
   await $.turn.complete({ turnId: 'turn-1', answer: 'done', durationMs: 2000, isAborted: false, reason: 'answer' })
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 2000)
   expect(rendered).toContain('DeepSeek 120 tok · 100% tok')
   expect(rendered).toContain('Kimi     0 tok · 0% tok')
-  expect(rendered).not.toContain('Session')
-  await ui.unmount()
+  // The session block is shown from the first turn on, so a conversation
+  // always has it.
+  expect(rendered).toContain('Session · DeepSeek 120 tok · 100% tok')
+  expect(rendered).toContain('Kimi     0 tok · 0% tok')
 })
 
 test('missing usage and interruption are never presented as zero consumption', async ($, on) => {
@@ -104,12 +119,10 @@ test('missing usage and interruption are never presented as zero consumption', a
   await completeStep($, { turnId: 'turn-1', index: 0, model: 'deepseek-flash' })
   await $.turn.complete({ turnId: 'turn-1', answer: '', durationMs: 1000, isAborted: true, reason: 'aborted' })
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 1000)
   expect(rendered).toContain('Usage (partial)')
   expect(rendered).toContain('usage unavailable')
   expect(rendered).toContain('partial usage')
-  await ui.unmount()
 })
 
 test('subagent requests do not contaminate the main turn', async ($, on) => {
@@ -128,11 +141,9 @@ test('subagent requests do not contaminate the main turn', async ($, on) => {
   await completeStep($, { turnId: 'turn-1', index: 0, model: 'kimi-k3.1-pro', agentId: 'subagent-1' })
   await $.turn.complete({ turnId: 'turn-1', answer: '', durationMs: 1000, isAborted: false, reason: 'answer' })
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 1000)
   expect(rendered).not.toContain('2k tok')
   expect(rendered).toContain('Kimi     0 tok · 0% tok')
-  await ui.unmount()
 })
 
 // Usage per step, by model: DeepSeek 6.5k tokens, Kimi 500 tokens.
@@ -151,22 +162,21 @@ function usageByModel(on: (event: any, hook: any) => void) {
   })
 }
 
-async function runTurn($: any, turnId: string, model: string) {
+async function runTurn($: any, turnId: string, model: string, durationMs: number) {
   await $.turn.start({ turnId, text: 'test' })
   await completeStep($, { turnId, index: 0, model })
-  await $.turn.complete({ turnId, answer: 'done', durationMs: 2000, isAborted: false, reason: 'answer' })
+  await $.turn.complete({ turnId, answer: 'done', durationMs, isAborted: false, reason: 'answer' })
 }
 
 test('session rows keep the turns a compaction dropped from the footer', async ($, on) => {
   stubSession(on)
   usageByModel(on)
-  await runTurn($, 'turn-1', 'deepseek-flash')
+  await runTurn($, 'turn-1', 'deepseek-flash', 3000)
   // Auto-compaction runs between turns and continues as a fresh turn id, so the
   // last-turn rows alone would show only what came after it.
-  await runTurn($, 'turn-2', 'kimi-k3.1-pro')
+  await runTurn($, 'turn-2', 'kimi-k3.1-pro', 5000)
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 5000)
   // Last turn: DeepSeek unused, Kimi the whole turn.
   expect(rendered).toContain('Usage · DeepSeek 0 tok · 0% tok')
   expect(rendered).toContain('Kimi     500 tok · 100% tok')
@@ -175,7 +185,6 @@ test('session rows keep the turns a compaction dropped from the footer', async (
   expect(rendered).toContain('Kimi     500 tok · 7% tok')
   expect(rendered.indexOf('Usage')).toBeLessThan(rendered.indexOf('Session'))
   expect(rendered.indexOf('Session')).toBeLessThan(rendered.indexOf('Churned for 22s'))
-  await ui.unmount()
 
   const answer = await $.command.run({ command: 'router-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   expect(answer.text).toContain('Session: 2 completed main-conversation turns')
@@ -186,15 +195,13 @@ test('session rows keep the turns a compaction dropped from the footer', async (
 test('session rows grow across three turns instead of resetting per turn', async ($, on) => {
   stubSession(on)
   usageByModel(on)
-  await runTurn($, 'turn-1', 'deepseek-flash')
-  await runTurn($, 'turn-2', 'deepseek-flash')
-  await runTurn($, 'turn-3', 'kimi-k3.1-pro')
+  await runTurn($, 'turn-1', 'deepseek-flash', 3000)
+  await runTurn($, 'turn-2', 'deepseek-flash', 5000)
+  await runTurn($, 'turn-3', 'kimi-k3.1-pro', 9000)
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 9000)
   expect(rendered).toContain('Session · DeepSeek 13k tok · 96% tok')
   expect(rendered).toContain('Kimi     500 tok · 4% tok')
-  await ui.unmount()
 })
 
 // The host unloads and reloads the mod between turns, which re-runs register
@@ -204,17 +211,15 @@ test('session rows grow across three turns instead of resetting per turn', async
 test('a reload that runs session.start again keeps the session totals', async ($, on) => {
   stubSession(on)
   usageByModel(on)
-  await runTurn($, 'turn-1', 'deepseek-flash')
+  await runTurn($, 'turn-1', 'deepseek-flash', 3000)
   await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-  await runTurn($, 'turn-2', 'kimi-k3.1-pro')
-  await runTurn($, 'turn-3', 'kimi-k3.1-pro')
+  await runTurn($, 'turn-2', 'kimi-k3.1-pro', 5000)
+  await runTurn($, 'turn-3', 'kimi-k3.1-pro', 9000)
 
-  const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  const rendered = JSON.stringify(await ui.drawn())
+  const rendered = await mountRow($, 9000)
   // Turn 1: DeepSeek 6.5k. Turns 2 and 3: Kimi 500 each.
   expect(rendered).toContain('Session · DeepSeek 6.5k tok · 87% tok')
   expect(rendered).toContain('Kimi     1k tok · 13% tok')
-  await ui.unmount()
 
   const answer = await $.command.run({ command: 'router-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   expect(answer.text).toContain('Session: 3 completed main-conversation turns')
@@ -226,27 +231,47 @@ test('each conversation keeps its own snapshot when you switch back to it', asyn
   usageByModel(on)
 
   conversation.id = 'conv-a'
-  await runTurn($, 'turn-a1', 'deepseek-flash')
-  await runTurn($, 'turn-a2', 'kimi-k3.1-pro')
+  await runTurn($, 'turn-a1', 'deepseek-flash', 3000)
+  await runTurn($, 'turn-a2', 'kimi-k3.1-pro', 5000)
 
   conversation.id = 'conv-b'
-  await runTurn($, 'turn-b1', 'kimi-k3.1-pro')
+  await runTurn($, 'turn-b1', 'kimi-k3.1-pro', 7000)
 
-  let ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  let rendered = JSON.stringify(await ui.drawn())
+  let rendered = await mountRow($, 7000)
   // conv-b has one turn of its own and must not inherit conv-a's totals.
   expect(rendered).toContain('Usage · DeepSeek 0 tok · 0% tok')
   expect(rendered).toContain('Kimi     500 tok · 100% tok')
-  expect(rendered).not.toContain('Session')
-  await ui.unmount()
+  expect(rendered).toContain('Session · DeepSeek 0 tok · 0% tok')
+  expect(rendered).not.toContain('6.5k')
 
   conversation.id = 'conv-a'
-  ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
-  rendered = JSON.stringify(await ui.drawn())
+  rendered = await mountRow($, 5000)
   // conv-a's snapshot is unchanged by conv-b: DeepSeek 6.5k and Kimi 500.
   expect(rendered).toContain('Session · DeepSeek 6.5k tok · 93% tok')
   expect(rendered).toContain('Kimi     500 tok · 7% tok')
-  await ui.unmount()
+})
+
+test('each footer row draws its own turn, not the newest turn', async ($, on) => {
+  stubSession(on)
+  usageByModel(on)
+  await runTurn($, 'turn-1', 'deepseek-flash', 3000)
+  await runTurn($, 'turn-2', 'kimi-k3.1-pro', 9000)
+
+  const first = await mountRow($, 3000)
+  expect(first).toContain('Usage · DeepSeek 6.5k tok · 100% tok')
+  expect(first).toContain('Session · DeepSeek 6.5k tok · 100% tok')
+  expect(first).not.toContain('Kimi     500 tok')
+
+  const last = await mountRow($, 9000)
+  expect(last).toContain('Usage · DeepSeek 0 tok · 0% tok')
+  expect(last).toContain('Kimi     500 tok · 100% tok')
+  expect(last).toContain('Session · DeepSeek 6.5k tok · 93% tok')
+  expect(last).toContain('Kimi     500 tok · 7% tok')
+
+  // A row whose turn was never recorded draws no usage rather than borrowing
+  // another turn's numbers.
+  const unknown = await mountRow($, 12_345)
+  expect(unknown).not.toContain('Usage')
 })
 
 test('token formatting stays compact', () => {
