@@ -6,6 +6,13 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 ## [Unreleased]
 
+### Added
+
+- **Optional assessment layer.** A fail-open, shadow-first world-model layer around the de-escalation FSM: calibrated `P(relapse within H requests)` and `P(initial provider succeeds)`, feature extraction, coefficient intervals, out-of-distribution scoring, and a policy that can only raise a checkpoint requirement, delay a probe, or choose an initial route. Disabled by default; `enabled: false` or `mode: "shadow"` cannot change routing. Missing or corrupt artifacts fall back to the FSM. See [docs/assessment.md](docs/assessment.md).
+- **Telemetry schema 2.** Persisted request records add a pseudonymized `episode_id`, `step`, and an `assessment` summary. Existing fields are unchanged; readers that ignore unknown keys keep working.
+- **Offline pipeline in `bench/`.** `transitions.mjs`, `train-assessment.mjs`, `eval-assessment.mjs`, and `task-length.mjs` build labels, fit a grouped-CV logistic head with Platt calibration, and report AUC/Brier/ECE, risk tertiles, a decision curve, and task-length hazard.
+- `routing.assessment` and `routing.deescalation.longTaskRequests` configuration keys with validation and examples.
+
 ### Documentation
 
 - README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.

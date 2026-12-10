@@ -57,6 +57,12 @@ export const DEESCALATION_DEFAULTS = Object.freeze({
   // a single quiet sample is not proof that an unstable task has recovered.
   chronicFailureThreshold: 6,
   chronicRepeatedErrorGroups: 2,
+  // Optional guard for very long tasks. It is descriptive, not validated:
+  // relapses are concentrated in long tasks as *events*, but at a clean
+  // checkpoint the elapsed request count has not predicted the next relapse
+  // (see bench/task-length.mjs). Off by default so it cannot change routing
+  // until an operator measures it on their own traffic.
+  longTaskRequests: 0,
   chronicConsecutiveFailures: 3,
   chronicCleanCheckpoints: 2,
   latencyCheckpoint: LATENCY_CHECKPOINT_DEFAULTS,

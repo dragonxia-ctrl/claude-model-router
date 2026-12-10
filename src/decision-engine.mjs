@@ -2,6 +2,8 @@ import { classifyRequest } from './classifier.mjs';
 import { classifySemantically } from './semantic.mjs';
 import { analyzeRecoveryWindow } from './progress.mjs';
 import { backoffRequests, chronicRecoveryTask, deescalationSettings, evaluateRecovery, probeFailureClass } from './deescalation.mjs';
+import { createAssessment, isActuating } from './assessment.mjs';
+import { assessTaskConfidence } from './confidence.mjs';
 
 const STATE_KEY_SEPARATOR = '\u0000';
 
@@ -37,6 +39,7 @@ function initialState(decision, settings, at = Date.now()) {
     // requests and `probationReady` means the current clean request can close
     // probation once its upstream outcome is known.
     probation: false,
+    taskRequests: 1,
     probationClean: 0,
     probationReady: false,
     cleanStreak: 0,
@@ -62,11 +65,14 @@ function kimiState(decision, previous, settings, attempts = 0, at = Date.now()) 
     latencyCooldown: attempts > 0 ? settings.latencyCheckpoint?.cooldownRequests ?? 0 : 0,
     lastUserIndex: decision.lastUserIndex,
     taskIndex: previous?.taskIndex ?? decision.task?.index ?? decision.lastUserIndex,
+    taskRequests: (previous?.taskRequests || 0) + 1,
   };
 }
 
 export function createDecisionEngine(getConfig, options = {}) {
   const history = new Map();
+  const assessmentLayer = options.assessment
+    || createAssessment({ getConfig, logger: options.logger });
   // Per-task state cannot answer "which provider produced the assistant turns
   // already in this conversation". A new task in the same session would then
   // look like a first request (previousProvider null), so Kimi thinking blocks
@@ -174,9 +180,32 @@ export function createDecisionEngine(getConfig, options = {}) {
     // one clean checkpoint before another probe; a single quiet window is not
     // proof that an unstable task has actually recovered.
     const chronic = chronicRecoveryTask(decision.stats, settings);
-    const requiredCleanCheckpoints = chronic
+    // The assessment layer is advisory: it can raise the number of clean
+    // checkpoints or delay a probe, never remove a safety gate. Shadow mode is
+    // pure observation and must not change a single routing decision.
+    const transitionAssessment = assessmentLayer.assess({
+      decision,
+      state: previous,
+      recovery,
+      checkpointKind,
+      entryClean: entry.clean,
+      entryBlockers: entry.blockers,
+      taskRequests: (previous.taskRequests || 0) + 1,
+      phase: 'recovery',
+    });
+    const adjustment = transitionAssessment && isActuating(transitionAssessment.mode)
+      ? transitionAssessment.adjustment
+      : null;
+    const baseCleanCheckpoints = chronic
       ? Math.max(1, settings.chronicCleanCheckpoints ?? 2)
       : 1;
+    // Optional guard for very long tasks. Disabled by default: at a clean
+    // checkpoint, elapsed task length has not predicted the next relapse on
+    // the measured telemetry (bench/task-length.mjs). Keep this opt-in.
+    const longTaskThreshold = Number(settings.longTaskRequests) || 0;
+    const longTask = longTaskThreshold > 0 && (previous.taskRequests || 0) >= longTaskThreshold;
+    const requiredCleanCheckpoints = (longTask ? Math.max(baseCleanCheckpoints, 2) : baseCleanCheckpoints)
+      + (adjustment?.extraCleanCheckpoints || 0);
     let transition = null;
 
     const confirmations = Math.max(1, settings.relapseConfirmations ?? 1);
@@ -382,7 +411,8 @@ export function createDecisionEngine(getConfig, options = {}) {
         if (checkpoint) transition = { outcome: 'attempts_exhausted' };
       } else if (previous.kimiRequests < state.requiredKimiRequests) {
         if (checkpoint) transition = { outcome: 'backoff' };
-      } else if (checkpoint && entry.clean && state.cleanStreak >= requiredCleanCheckpoints) {
+      } else if (checkpoint && entry.clean && state.cleanStreak >= requiredCleanCheckpoints
+        && adjustment?.probeAllowed !== false) {
         const cleanStreakAtProbe = state.cleanStreak;
         state.kimiRequests = previous.kimiRequests;
         state.phase = 'probe';
@@ -454,6 +484,8 @@ export function createDecisionEngine(getConfig, options = {}) {
       probationReady: state.probationReady === true,
       requiredProbationRequests: Math.max(1, settings.probationRequests ?? 1),
     };
+    state.taskRequests = (previous.taskRequests || 0) + 1;
+    audit.assessment = transitionAssessment;
     return { decision, state, transition, checkpoint: checkpoint ? checkpointKind : null, audit };
   }
 
@@ -467,6 +499,14 @@ export function createDecisionEngine(getConfig, options = {}) {
     let transition = null;
     let checkpoint = null;
     let audit = null;
+    const initialAssessment = assessmentLayer.assess({
+      decision,
+      state: previous,
+      recovery: null,
+      checkpointKind: null,
+      taskRequests: (previous?.taskRequests || 0) + 1,
+      phase: 'initial',
+    });
 
     if (sameTask && settings.enabled && config.providers?.deepseek?.apiKey && decision.source !== 'explicit'
       && (previous.phase === 'kimi' || previous.phase === 'probe' || previous.recovered || previous.probation)) {
@@ -489,9 +529,49 @@ export function createDecisionEngine(getConfig, options = {}) {
       } else if (semantic && decision.source !== 'explicit') {
         decision = await semanticResolve(decision, config);
       }
+      // Optional self-confidence assessment for ambiguous tasks. It is its own
+      // multi-sample probe, so it does not depend on the `semantic` flag above.
+      const assessmentSettings = config.routing?.assessment;
+      if (assessmentSettings?.enabled && decision.triageCandidate
+        && !decision.hardCapability && decision.provider === 'deepseek') {
+        try {
+          const confidence = await assessTaskConfidence({ taskText: decision.taskText, config, fetchImpl: fetch });
+          decision.assessment = {
+            ...initialAssessment,
+            confidence: confidence.triage.confidence,
+            entropy: confidence.entropy,
+            category: confidence.triage.category,
+          };
+          audit = { ...(audit || {}), assessment: decision.assessment };
+        } catch (error) {
+          console.error(JSON.stringify({ event: 'confidence_assessment_error', message: error.message }));
+        }
+      }
+      // Initial routing is the only place the assessment may choose a provider.
+      // It runs after semantic triage so a calibrated assessment cannot be
+      // silently undone, and only when no task residency exists yet.
+      if (initialAssessment && !sameTask && isActuating(initialAssessment.mode)
+        && decision.source !== 'explicit' && !decision.hardCapability
+        && initialAssessment.route?.provider
+        && (initialAssessment.route.provider === 'kimi'
+          || initialAssessment.mode === 'advisory_two_sided')
+        && initialAssessment.route.provider !== decision.provider) {
+        decision = {
+          ...decision,
+          provider: initialAssessment.route.provider,
+          source: 'assessment',
+          reason: initialAssessment.route.reason,
+        };
+      }
       if (sameTask && decision.source !== 'explicit' && decision.provider === previous.phase
         && !previous.recovered && !previous.probation) {
-        state = { ...previous, provider: decision.provider, lastUserIndex: decision.lastUserIndex, at: now() };
+        state = {
+          ...previous,
+          provider: decision.provider,
+          lastUserIndex: decision.lastUserIndex,
+          taskRequests: (previous.taskRequests || 0) + 1,
+          at: now(),
+        };
         if (decision.provider === 'kimi') state.kimiRequests += 1;
       } else {
         state = decision.provider === 'kimi'
@@ -507,7 +587,7 @@ export function createDecisionEngine(getConfig, options = {}) {
       state,
       transition,
       checkpoint,
-      audit,
+      audit: audit ?? (initialAssessment ? { assessment: initialAssessment } : null),
     };
   }
 
@@ -732,6 +812,7 @@ export function createDecisionEngine(getConfig, options = {}) {
       conversationKey: conversationKeyOf(stateKey, state),
       taskKey: state.taskKey,
       taskIndex: state.taskIndex,
+      taskRequests: state.taskRequests || 0,
       provider: state.provider,
       phase: state.phase,
       kimiRequests: state.kimiRequests,

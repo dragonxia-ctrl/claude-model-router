@@ -12,3 +12,5 @@ backups/
 *.bak
 .DS_Store
 Thumbs.db
+bench/out/
+.write_probe
