@@ -191,7 +191,10 @@ test('session rows grow across three turns instead of resetting per turn', async
   await ui.unmount()
 })
 
-test('a new session starts the totals over', async ($, on) => {
+// The host unloads and reloads the mod between turns, which re-runs register
+// and session.start and drops the module's own variables. The session totals
+// must still be there afterwards, because they live in $.state.
+test('a reload that runs session.start again keeps the session totals', async ($, on) => {
   stubSession(on)
   usageByModel(on)
   await runTurn($, 'turn-1', 'deepseek-flash')
@@ -201,9 +204,14 @@ test('a new session starts the totals over', async ($, on) => {
 
   const ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
   const rendered = JSON.stringify(await ui.drawn())
-  expect(rendered).toContain('Session · DeepSeek 0 tok · 0% tok')
-  expect(rendered).toContain('Kimi     1k tok · 100% tok')
+  // Turn 1: DeepSeek 6.5k. Turns 2 and 3: Kimi 500 each.
+  expect(rendered).toContain('Session · DeepSeek 6.5k tok · 87% tok')
+  expect(rendered).toContain('Kimi     1k tok · 13% tok')
   await ui.unmount()
+
+  const answer = await $.command.run({ command: 'router-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
+  expect(answer.text).toContain('Session: 3 completed main-conversation turns')
+  expect(answer.text).toContain('Last turn turn-3')
 })
 
 test('token formatting stays compact', () => {
