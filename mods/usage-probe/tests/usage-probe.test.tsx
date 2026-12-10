@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import { formatSummary, formatTokens } from '../hooks/register'
 
 const FOOTER = {
@@ -8,14 +8,20 @@ const FOOTER = {
   props: { word: 'Churned', durationMs: 22_000 },
 } as const
 
-function stubSession(on: (event: any, hook: any) => void) {
+type On = Parameters<typeof mock.store>[0]
+
+function stubSession(on: On, entries?: Record<string, unknown>) {
+  const conversation = { id: 'conv-1' }
   on('session.start', () => ({ cwd: '/work' }))
-  on('command.register', () => ({ value: undefined }))
+  on('command.register', () => ({ value: { command: 'stub' } }))
+  on('session.id', () => ({ value: conversation.id }))
+  mock.store(on, entries)
   on('turn.start', (_$: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('ui.render', (_$: unknown, _e: unknown) => ({
     type: 'Text', props: {}, children: ['Churned for 22s · done Wednesday 10:00'],
   }))
+  return conversation
 }
 
 async function completeStep($: any, input: { turnId: string; index: number; model: string; agentId?: string }) {
@@ -193,7 +199,8 @@ test('session rows grow across three turns instead of resetting per turn', async
 
 // The host unloads and reloads the mod between turns, which re-runs register
 // and session.start and drops the module's own variables. The session totals
-// must still be there afterwards, because they live in $.state.
+// must still be there afterwards, because each conversation's snapshot lives
+// in the plugin's cross-session store.
 test('a reload that runs session.start again keeps the session totals', async ($, on) => {
   stubSession(on)
   usageByModel(on)
@@ -212,6 +219,34 @@ test('a reload that runs session.start again keeps the session totals', async ($
   const answer = await $.command.run({ command: 'router-usage', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 100 } })
   expect(answer.text).toContain('Session: 3 completed main-conversation turns')
   expect(answer.text).toContain('Last turn turn-3')
+})
+
+test('each conversation keeps its own snapshot when you switch back to it', async ($, on) => {
+  const conversation = stubSession(on)
+  usageByModel(on)
+
+  conversation.id = 'conv-a'
+  await runTurn($, 'turn-a1', 'deepseek-flash')
+  await runTurn($, 'turn-a2', 'kimi-k3.1-pro')
+
+  conversation.id = 'conv-b'
+  await runTurn($, 'turn-b1', 'kimi-k3.1-pro')
+
+  let ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
+  let rendered = JSON.stringify(await ui.drawn())
+  // conv-b has one turn of its own and must not inherit conv-a's totals.
+  expect(rendered).toContain('Usage · DeepSeek 0 tok · 0% tok')
+  expect(rendered).toContain('Kimi     500 tok · 100% tok')
+  expect(rendered).not.toContain('Session')
+  await ui.unmount()
+
+  conversation.id = 'conv-a'
+  ui = await $.ui.mount({ ...FOOTER, surface: 'terminal' })
+  rendered = JSON.stringify(await ui.drawn())
+  // conv-a's snapshot is unchanged by conv-b: DeepSeek 6.5k and Kimi 500.
+  expect(rendered).toContain('Session · DeepSeek 6.5k tok · 93% tok')
+  expect(rendered).toContain('Kimi     500 tok · 7% tok')
+  await ui.unmount()
 })
 
 test('token formatting stays compact', () => {

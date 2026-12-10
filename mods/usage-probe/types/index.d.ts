@@ -24,15 +24,3 @@ export type SessionTotals = {
   turnCount: number
   models: ModelBucket[]
 }
-
-declare module 'claude-code' {
-  interface PluginState {
-    // Session state survives a hot reload of this module, which the host does
-    // between turns. `lasts: "transcript"` also keeps both values with the
-    // conversation across resumes and compactions.
-    'usage-probe': {
-      session: SessionTotals
-      lastTurn: TurnSummary | null
-    }
-  }
-}
