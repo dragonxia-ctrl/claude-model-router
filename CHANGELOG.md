@@ -17,6 +17,10 @@ The version area with the problem analysis and measured evidence lives in [VERSI
 
 - README.md and README.zh-CN.md now show a compact request-path diagram instead of the full side-channel map: Claude Code, the router's proxy, classifier, and decision engine, DeepSeek and Kimi, semantic triage, and `config.json`. Health, telemetry, the status line, and the updater remain in the component tables but are no longer drawn.
 
+### Fixed
+
+- **The usage probe keeps its session totals across turns (0.1.2).** The accumulator and the last-turn summary lived in module variables, but the host unloads and reloads a mod between turns, re-running `register` and `session.start`; every turn therefore restarted at one turn and the `Session` block never appeared. Both values now live in the mod's `$.state` with `lasts: "transcript"`, which the host keeps across reloads, resumes, and compactions.
+
 ## [1.6.3] - 2026-12-01
 
 De-escalation probation release. Existing configuration keys keep their defaults; the new keys have defaults of their own, so no migration is required.

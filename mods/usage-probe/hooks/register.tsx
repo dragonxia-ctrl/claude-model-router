@@ -1,31 +1,7 @@
+import { atom, read, update } from 'claude-code'
 import type { Register, TurnUsage } from 'claude-code'
 
-type TokenCounts = {
-  input_tokens: number
-  output_tokens: number
-  cache_read_input_tokens: number
-  cache_creation_input_tokens: number
-}
-
-type ModelBucket = {
-  model: string
-  requests: number
-  requestsWithoutUsage: number
-  durationMs: number
-  tokens: TokenCounts
-}
-
-type TurnSummary = {
-  turnId: string
-  durationMs: number
-  isAborted: boolean
-  models: ModelBucket[]
-}
-
-type SessionTotals = {
-  turnCount: number
-  models: ModelBucket[]
-}
+import type { ModelBucket, SessionTotals, TokenCounts, TurnSummary } from '../types'
 
 const EMPTY_TOKENS = (): TokenCounts => ({
   input_tokens: 0,
@@ -178,16 +154,18 @@ export function formatDetailed(summary: TurnSummary | null, totals: SessionTotal
   return lines.join('\n')
 }
 
+// The host unloads and reloads a mod between turns, which re-runs register and
+// session.start and drops the module's own variables. Session state therefore
+// lives in $.state, which the host keeps for the session across those reloads.
+// `lasts: "transcript"` also keeps both values with the conversation, so a
+// resume or a compaction still has the totals of the turns it no longer shows.
+const SESSION = atom({ plugin: 'usage-probe', key: 'session' } as const, emptyTotals())
+const LAST_TURN = atom({ plugin: 'usage-probe', key: 'lastTurn' } as const, null as TurnSummary | null)
+
 export const register: Register = on => {
   let active: { turnId: string; models: Map<string, ModelBucket> } | null = null
-  let lastSummary: TurnSummary | null = null
-  // Module scope is deliberate: it outlives a compaction, which rewrites the
-  // transcript but does not reload this mod. A fresh session (or a resumed one)
-  // starts over, because earlier turns are no longer observable here.
-  let session = emptyTotals()
 
   on('session.start', async ($, e, next) => {
-    session = emptyTotals()
     await $.command.register({
       name: 'router-usage',
       description: 'Show real token usage and model request time for the session and the last turn',
@@ -223,14 +201,20 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (!e.agentId && active?.turnId === e.turnId) {
-      lastSummary = {
+      const summary: TurnSummary = {
         turnId: e.turnId,
         durationMs: e.durationMs,
         isAborted: e.isAborted,
         models: [...active.models.values()],
       }
       active = null
-      session = accumulateTurn(session, lastSummary)
+      try {
+        await update($, LAST_TURN, () => summary, { lasts: 'transcript' })
+        await update($, SESSION, totals => accumulateTurn(totals, summary), { lasts: 'transcript' })
+      } catch {
+        // A state write that fails must not fail the completed turn. The footer
+        // then shows whatever the host last kept.
+      }
       $.ui.invalidate('ui.render')
     }
     return next(e)
@@ -238,9 +222,12 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'TurnDuration' }, async ($, e, next) => {
     const original = await next(e)
-    if (!lastSummary || e.surface !== 'terminal') return original
+    if (e.surface !== 'terminal') return original
+    const summary = await read($, LAST_TURN)
+    if (!summary) return original
+    const totals = await read($, SESSION)
     const { Box, Text } = $.ui.resolve(e)
-    const lines = [...formatSummary(lastSummary), ...formatSession(session)]
+    const lines = [...formatSummary(summary), ...formatSession(totals)]
     if (!lines.length) return original
     return Box({
       flexDirection: 'column',
@@ -251,5 +238,8 @@ export const register: Register = on => {
     })
   })
 
-  on('command.run', { command: 'router-usage' }, async () => ({ text: formatDetailed(lastSummary, session) }))
+  on('command.run', { command: 'router-usage' }, async $ => {
+    const [summary, totals] = await Promise.all([read($, LAST_TURN), read($, SESSION)])
+    return { text: formatDetailed(summary, totals) }
+  })
 }
