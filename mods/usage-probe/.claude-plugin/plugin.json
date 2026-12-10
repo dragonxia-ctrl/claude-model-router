@@ -1,6 +1,6 @@
 {
   "name": "usage-probe",
-  "version": "0.1.3",
-  "description": "Shows real per-model token usage and request time for the last turn and the whole session, immediately above the terminal turn-duration footer",
+  "version": "0.1.4",
+  "description": "Shows real per-model token usage and request time for each turn and the conversation's running session total, immediately above the terminal turn-duration footer",
   "author": { "name": "Claude Model Router contributors" }
 }

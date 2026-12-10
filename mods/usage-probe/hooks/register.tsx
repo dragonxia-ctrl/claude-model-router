@@ -1,6 +1,6 @@
 import type { EngineInterface, Register, TurnUsage } from 'claude-code'
 
-import type { ModelBucket, SessionTotals, TokenCounts, TurnSummary } from '../types'
+import type { ModelBucket, SessionTotals, TokenCounts, TurnSnapshot, TurnSummary } from '../types'
 
 const EMPTY_TOKENS = (): TokenCounts => ({
   input_tokens: 0,
@@ -111,10 +111,8 @@ export function formatSummary(summary: TurnSummary): string[] {
   return formatRows(summary.models, summary.isAborted ? 'Usage (partial)' : 'Usage')
 }
 
-// A single completed turn would print the same numbers twice, so the session
-// block starts at the second turn.
 export function formatSession(totals: SessionTotals): string[] {
-  if (totals.turnCount < 2) return []
+  if (totals.turnCount < 1) return []
   return formatRows(totals.models, 'Session')
 }
 
@@ -157,18 +155,25 @@ export function formatDetailed(summary: TurnSummary | null, totals: SessionTotal
 // keyed by the transcript's id. A single value shared by the process (module
 // variable, or a plain $.state) is overwritten by whichever conversation wrote
 // last, so opening an older conversation showed the newest one's numbers.
+//
+// Every completed turn is kept with the session total as of that turn. The
+// footer draws one TurnDuration row per turn and hands the hook only that row's
+// props, so the row's own wall time is what ties it back to its turn; without
+// that, every row drew the newest turn's numbers.
 const STORE_PREFIX = 'usage-probe:session:'
-const RECORD_KIND = 'usage-probe/1'
+const RECORD_KIND = 'usage-probe/2'
+const LEGACY_RECORD_KIND = 'usage-probe/1'
+const MAX_TURNS = 120
+const MAX_CONVERSATIONS = 24
 
 type ConversationRecord = {
   kind: typeof RECORD_KIND
-  lastTurn: TurnSummary | null
-  session: SessionTotals
+  turns: TurnSnapshot[]
   updatedAt: number
 }
 
 function emptyRecord(): ConversationRecord {
-  return { kind: RECORD_KIND, lastTurn: null, session: emptyTotals(), updatedAt: 0 }
+  return { kind: RECORD_KIND, turns: [], updatedAt: 0 }
 }
 
 function isTokenCounts(value: unknown): value is TokenCounts {
@@ -206,15 +211,48 @@ function isTurn(value: unknown): value is TurnSummary {
     && turn.models.every(isModelBucket)
 }
 
+function isSnapshot(value: unknown): value is TurnSnapshot {
+  return isTurn(value) && isTotals((value as { sessionAfter?: unknown }).sessionAfter)
+}
+
 function parseRecord(value: unknown): ConversationRecord {
-  if (!value || typeof value !== 'object' || (value as { kind?: unknown }).kind !== RECORD_KIND) return emptyRecord()
+  if (!value || typeof value !== 'object') return emptyRecord()
   const raw = value as Record<string, unknown>
-  return {
-    kind: RECORD_KIND,
-    lastTurn: isTurn(raw.lastTurn) ? raw.lastTurn : null,
-    session: isTotals(raw.session) ? raw.session : emptyTotals(),
-    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0,
+  const updatedAt = typeof raw.updatedAt === 'number' ? raw.updatedAt : 0
+  if (raw.kind === RECORD_KIND) {
+    const turns = Array.isArray(raw.turns) ? raw.turns.filter(isSnapshot).slice(-MAX_TURNS) : []
+    return { kind: RECORD_KIND, turns, updatedAt }
   }
+  // 0.1.3 kept only the last turn; keep it as that turn's snapshot so its row
+  // still matches after the upgrade.
+  if (raw.kind === LEGACY_RECORD_KIND) {
+    const turn = isTurn(raw.lastTurn) ? raw.lastTurn : null
+    const session = isTotals(raw.session) ? raw.session : emptyTotals()
+    return { kind: RECORD_KIND, turns: turn ? [{ ...turn, sessionAfter: session }] : [], updatedAt }
+  }
+  return emptyRecord()
+}
+
+function latestSnapshot(record: ConversationRecord): TurnSnapshot | null {
+  return record.turns.length ? record.turns[record.turns.length - 1] ?? null : null
+}
+
+function sessionTotals(record: ConversationRecord): SessionTotals {
+  return latestSnapshot(record)?.sessionAfter ?? emptyTotals()
+}
+
+// The hook is told one row at a time, with that row's own props; the wall time
+// the row draws is the only field that ties it to a recorded turn.
+function snapshotForRow(record: ConversationRecord, props: unknown): TurnSnapshot | null {
+  const durationMs = (props as { durationMs?: unknown } | undefined)?.durationMs
+  if (typeof durationMs === 'number') {
+    for (let index = record.turns.length - 1; index >= 0; index -= 1) {
+      const turn = record.turns[index]
+      if (turn && turn.durationMs === durationMs) return turn
+    }
+    return null
+  }
+  return latestSnapshot(record)
 }
 
 async function conversationKey($: EngineInterface): Promise<string> {
@@ -258,9 +296,40 @@ async function saveConversation($: EngineInterface, record: ConversationRecord) 
   if (cachedKey === undefined) return
   try {
     await $.store.set(cachedKey, cachedRecord)
+    await pruneConversations($, cachedKey)
   } catch {
     // Keep the in-memory copy: the footer still works for this load even when
     // the store is unavailable or full.
+  }
+}
+
+// The store is shared by every window, so bound the number of conversations it
+// holds; older ones simply draw no usage rows until they run another turn.
+async function pruneConversations($: EngineInterface, keepKey: string) {
+  try {
+    const keys = await $.store.keys()
+    if (!Array.isArray(keys)) return
+    const others = keys.filter(key => typeof key === 'string' && key.startsWith(STORE_PREFIX) && key !== keepKey)
+    if (others.length <= MAX_CONVERSATIONS - 1) return
+    const aged: { key: string; updatedAt: number }[] = []
+    for (const key of others) {
+      try {
+        aged.push({ key, updatedAt: parseRecord(await $.store.get(key)).updatedAt })
+      } catch {
+        // Leave unreadable entries alone rather than deleting them blind.
+      }
+    }
+    aged.sort((a, b) => a.updatedAt - b.updatedAt)
+    const excess = aged.length - (MAX_CONVERSATIONS - 1)
+    for (const entry of aged.slice(0, excess)) {
+      try {
+        await $.store.delete(entry.key)
+      } catch {
+        // Pruning is best-effort; a failed delete leaves the record in place.
+      }
+    }
+  } catch {
+    // Some hosts answer no keys; the per-conversation cap still bounds growth.
   }
 }
 
@@ -312,10 +381,13 @@ export const register: Register = on => {
         models: [...active.models.values()],
       }
       active = null
+      const earlier = previous.turns.filter(turn => turn.turnId !== summary.turnId)
+      const lastEarlier = earlier[earlier.length - 1]
+      const before = lastEarlier ? lastEarlier.sessionAfter : emptyTotals()
+      const snapshot: TurnSnapshot = { ...summary, sessionAfter: accumulateTurn(before, summary) }
       await saveConversation($, {
         kind: RECORD_KIND,
-        lastTurn: summary,
-        session: accumulateTurn(previous.session, summary),
+        turns: [...earlier, snapshot].slice(-MAX_TURNS),
         updatedAt: 0,
       })
       $.ui.invalidate('ui.render')
@@ -327,9 +399,12 @@ export const register: Register = on => {
     const original = await next(e)
     if (e.surface !== 'terminal') return original
     const record = await loadConversation($)
-    if (!record.lastTurn) return original
+    const snapshot = snapshotForRow(record, e.props)
+    // A historical row whose turn was never recorded (an older conversation, or
+    // one pruned from the store) draws no usage rather than another turn's.
+    if (!snapshot) return original
     const { Box, Text } = $.ui.resolve(e)
-    const lines = [...formatSummary(record.lastTurn), ...formatSession(record.session)]
+    const lines = [...formatSummary(snapshot), ...formatSession(snapshot.sessionAfter)]
     if (!lines.length) return original
     return Box({
       flexDirection: 'column',
@@ -342,6 +417,6 @@ export const register: Register = on => {
 
   on('command.run', { command: 'router-usage' }, async $ => {
     const record = await loadConversation($)
-    return { text: formatDetailed(record.lastTurn, record.session) }
+    return { text: formatDetailed(latestSnapshot(record), sessionTotals(record)) }
   })
 }

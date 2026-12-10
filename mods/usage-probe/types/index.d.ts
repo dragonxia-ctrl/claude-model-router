@@ -24,3 +24,7 @@ export type SessionTotals = {
   turnCount: number
   models: ModelBucket[]
 }
+
+export type TurnSnapshot = TurnSummary & {
+  sessionAfter: SessionTotals
+}
